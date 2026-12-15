@@ -38,6 +38,8 @@ services:
       - FAUCET_TOKEN_IDS=${FAUCET_TOKEN_IDS:-}
       - FAUCET_BASE_RPC=${FAUCET_BASE_RPC:-}
       - FAUCET_STATE_FILE=${FAUCET_STATE_FILE:-/app/data/faucet-claims.json}
+      - POWNFT_FAUCET_ADDRESS=${POWNFT_FAUCET_ADDRESS:-}
+      - ETH_RPC_URL=${ETH_RPC_URL:-}
     ports:
       - "3002:3000"
     volumes:
