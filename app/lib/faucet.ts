@@ -18,7 +18,7 @@ import { existsSync, readFileSync, mkdirSync, openSync, writeFileSync, fsyncSync
 import { dirname } from 'path';
 import { createPublicClient, createWalletClient, http, parseAbi, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { base } from 'viem/chains';
+import { base, mainnet } from 'viem/chains';
 import { BASE_CHAIN } from './contracts';
 import { CHONKS_MAIN_CONTRACT } from './chonks';
 
@@ -160,3 +160,36 @@ export async function claimChonk(address: Address): Promise<{ ok: true; tokenId:
   }
 }
 const pending = new Set<string>();
+
+// ---- POWNFT (Ethereum mainnet) — claimer pays their own gas -----------------
+
+const POWNFT_ABI = parseAbi([
+  'function inventorySize() view returns (uint256)',
+  'function open() view returns (bool)',
+]);
+
+const mainnetClient = createPublicClient({
+  chain: mainnet,
+  transport: http(process.env.ETH_RPC_URL || 'https://ethereum-rpc.publicnode.com'),
+});
+
+export function pownftFaucetAddress(): Address | null {
+  const a = process.env.POWNFT_FAUCET_ADDRESS;
+  return a && /^0x[0-9a-fA-F]{40}$/.test(a) ? a as Address : null;
+}
+
+// Remaining inventory + open flag straight from SlotFaucet — the page needs
+// the contract address too, so the status route returns it alongside.
+export async function pownftStatus(): Promise<{ remaining: number | null; open: boolean | null; contract: string | null }> {
+  const contract = pownftFaucetAddress();
+  if (!contract) return { remaining: null, open: null, contract: null };
+  try {
+    const [remaining, open] = await Promise.all([
+      mainnetClient.readContract({ address: contract, abi: POWNFT_ABI, functionName: 'inventorySize' }),
+      mainnetClient.readContract({ address: contract, abi: POWNFT_ABI, functionName: 'open' }),
+    ]);
+    return { remaining: Number(remaining), open, contract };
+  } catch {
+    return { remaining: null, open: null, contract };
+  }
+}
