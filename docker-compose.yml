@@ -31,6 +31,13 @@ services:
       # in a sibling compose project; the shared external network below lets
       # this container reach its internal gateway port 8080 by service name.
       - CRYPTO_IPFS_GATEWAY=${CRYPTO_IPFS_GATEWAY:-http://ipfs-archive:8080}
+      # OgarVerse faucet (/api/faucet/*) — presence-gate secret shared with the
+      # world module host; relayer wallet pays Base gas for chonk dispenses.
+      - FAUCET_CODE_SECRET=${FAUCET_CODE_SECRET:-}
+      - FAUCET_RELAYER_PRIVATE_KEY=${FAUCET_RELAYER_PRIVATE_KEY:-}
+      - FAUCET_TOKEN_IDS=${FAUCET_TOKEN_IDS:-}
+      - FAUCET_BASE_RPC=${FAUCET_BASE_RPC:-}
+      - FAUCET_STATE_FILE=${FAUCET_STATE_FILE:-/app/data/faucet-claims.json}
     ports:
       - "3002:3000"
     volumes:
