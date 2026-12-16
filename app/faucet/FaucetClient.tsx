@@ -21,6 +21,7 @@ type Phase = 'enter' | 'verified';
 export default function FaucetClient({ initialNumber }: { initialNumber: string }) {
   const [number, setNumber] = useState(initialNumber);
   const [phase, setPhase] = useState<Phase>('enter');
+  const [cabinet, setCabinet] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
   const [chonkRemaining, setChonkRemaining] = useState<number | null>(null);
   const [pow, setPow] = useState<PowStatus>({ remaining: null, open: null, contract: null });
@@ -45,8 +46,8 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
       body: JSON.stringify({ number }),
     });
     const d = await r.json().catch(() => ({}));
-    if (d.ok) setPhase('verified');
-    else setMsg('That is not the number on the machine.');
+    if (d.ok) { setCabinet(d.collection); setPhase('verified'); }
+    else setMsg('That is not the number on either machine.');
   }
 
   async function claimChonk() {
@@ -113,7 +114,7 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
         <Link href="/" style={{ color: green, fontSize: '0.75rem', textDecoration: 'none', opacity: 0.8 }}>← OFFICE</Link>
       </div>
       <p style={{ fontSize: '0.8rem', opacity: 0.8, marginTop: '0.4rem' }}>
-        The dispenser from the world. Type the number on its display.
+        The dispenser from the world. Type the number on its display — each machine shows its own.
       </p>
 
       {phase === 'enter' && (
@@ -126,9 +127,12 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
 
       {phase === 'verified' && (
         <>
-          <p style={{ fontSize: '0.8rem', marginTop: '0.8rem' }}>▸ Number accepted — the machines are open.</p>
+          <p style={{ fontSize: '0.8rem', marginTop: '0.8rem' }}>
+            ▸ {cabinet === 'chonk' ? 'CHONK' : 'POW NFT'} machine number accepted — the other machine shows a different number.
+          </p>
 
           {/* CHONK — gasless, any address */}
+          {cabinet === 'chonk' && (
           <div style={panel}>
             <p style={{ margin: '0 0 0.4rem', fontWeight: 700, fontSize: '0.9rem' }}>CHONK · BASE · FREE</p>
             <p style={{ fontSize: '0.75rem', opacity: 0.8, margin: '0 0 0.6rem' }}>
@@ -153,8 +157,10 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
               </>
             )}
           </div>
+          )}
 
           {/* POWNFT — wallet + own gas */}
+          {cabinet === 'pownft' && (
           <div style={panel}>
             <p style={{ margin: '0 0 0.4rem', fontWeight: 700, fontSize: '0.9rem' }}>POWNFT · MAINNET · YOU PAY GAS</p>
             <p style={{ fontSize: '0.75rem', opacity: 0.8, margin: '0 0 0.6rem' }}>
@@ -184,6 +190,7 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
               </>
             )}
           </div>
+          )}
 
           <div style={{ display: 'flex', gap: '0.6rem', marginTop: '1.4rem' }}>
             <Link href="/" style={{ ...btnDim, marginTop: 0, textAlign: 'center', textDecoration: 'none', display: 'block', padding: '0.6rem' }}>OFFICE</Link>

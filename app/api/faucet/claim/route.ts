@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   const recipient = await resolveRecipient(address);
   if (!recipient)
     return NextResponse.json({ ok: false, error: 'Cannot resolve that address — use 0x… or an ENS name' }, { status: 400, headers: CORS });
-  if (!verifyFaucetNumber(number))
+  if (verifyFaucetNumber(number, 'chonk') !== 'chonk')
     return NextResponse.json({ ok: false, error: 'That is not the number on the machine' }, { status: 403, headers: CORS });
 
   const result = await claimChonk(recipient);

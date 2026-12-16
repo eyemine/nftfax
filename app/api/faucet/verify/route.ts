@@ -22,6 +22,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 429, headers: CORS });
 
   const body = await req.json().catch(() => null);
-  const number = body && typeof body === 'object' ? (body as { number?: unknown }).number : undefined;
-  return NextResponse.json({ ok: verifyFaucetNumber(number) }, { headers: CORS });
+  const { number, collection } = (body && typeof body === 'object' ? body : {}) as { number?: unknown; collection?: unknown };
+  const hit = verifyFaucetNumber(number, typeof collection === 'string' ? collection : undefined);
+  return NextResponse.json({ ok: hit !== null, collection: hit }, { headers: CORS });
 }

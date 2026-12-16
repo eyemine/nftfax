@@ -1,8 +1,8 @@
 // Faucet core for the OgarVerse slot-machine demo (WIP meetup 2026-12-17).
 //
-// Presence gate: the world module displays a two-digit number that rotates
+// Presence gate: each world machine displays a two-digit number that rotates
 // every 90 s. That number is
-//   (first two bytes of HMAC-SHA256(secret, floor(now/90s))) mod 100
+//   (first two bytes of HMAC-SHA256(secret, "floor(now/90s):collection")) mod 100
 // where the secret is shared with the module host via FAUCET_CODE_SECRET.
 // This route re-derives it for the current and previous window (grace for a
 // visitor who read the number just as it turned over), so a correct pick
@@ -37,17 +37,22 @@ const publicClient = createPublicClient({
 
 // ---- rotating number ------------------------------------------------------
 
-function displayNumberAt(secret: string, windowIndex: number): string {
-  const digest = createHmac('sha256', secret).update(String(windowIndex)).digest();
+function displayNumberAt(secret: string, windowIndex: number, collection: string): string {
+  const digest = createHmac('sha256', secret).update(`${windowIndex}:${collection}`).digest();
   return String(((digest[0] * 256 + digest[1]) % 100)).padStart(2, '0');
 }
 
-export function verifyFaucetNumber(pick: unknown, now = Date.now()): boolean {
+// Each machine shows its own number: HMAC over "window:collection". Returns
+// the collection the pick belongs to ('chonk' | 'pownft'), or null. Pass
+// `collection` to check one machine only.
+export function verifyFaucetNumber(pick: unknown, collection?: string, now = Date.now()): string | null {
   const secret = process.env.FAUCET_CODE_SECRET;
-  if (!secret) return false;
-  if (typeof pick !== 'string' || !/^[0-9]{2}$/.test(pick)) return false;
+  if (!secret) return null;
+  if (typeof pick !== 'string' || !/^[0-9]{2}$/.test(pick)) return null;
   const w = Math.floor(now / PERIOD_MS);
-  return pick === displayNumberAt(secret, w) || pick === displayNumberAt(secret, w - 1);
+  for (const id of collection ? [collection] : ['chonk', 'pownft'])
+    if (pick === displayNumberAt(secret, w, id) || pick === displayNumberAt(secret, w - 1, id)) return id;
+  return null;
 }
 
 // ---- inventory ------------------------------------------------------------
