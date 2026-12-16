@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { transferForwardCredit, getChainTimerMs, earnSendCredit, setLastForwarded } from '@/app/lib/fax-credits';
 import { verifyFaxHandleOwner, parseFaxHandle, resolveFaxHandleOwner } from '@/app/lib/fax-ownership';
+import { resolveFaxAlias } from '@/app/lib/fax-alias';
 import { requireSessionWallet } from '@/app/lib/wallet-session';
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
@@ -181,7 +182,18 @@ export async function POST(req: NextRequest) {
       : false;
     const nextHop = isForward ? sourceChainDepth + 1 : 1;
     const chainTimerDuration = getChainTimerMs(nextHop, sourceMintedBase);
-    const toLocal = (to || '').split('@')[0].toLowerCase();
+    let toLocal = (to || '').split('@')[0].toLowerCase();
+
+    // Alias resolution: `deadjimmy@fax` rewrites to the canonical handle the
+    // alias points at (`dfz.7837@fax`), so the fax lands in the token's tray
+    // and every downstream check sees the canonical identity.
+    if (to.toLowerCase().endsWith('@fax') && !parseFaxHandle(toLocal)) {
+      const aliasTarget = resolveFaxAlias(toLocal);
+      if (aliasTarget) {
+        toLocal = aliasTarget.handle;
+        to = `${toLocal}@fax`;
+      }
+    }
 
     // @fax recipients don't have to be registered: the fax waits in
     // tray-in:<handle> until the token's holder connects and proves ownership

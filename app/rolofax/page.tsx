@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePrivy, useActiveWallet, useConnectWallet, getAccessToken } from '@privy-io/react-auth';
-import { LayersArrowDown, Radar, Loader2, Check, Users, AlertCircle, X, Send, LampDesk, Backpack as BackpackIcon, UserCheck } from 'lucide-react';
+import { LayersArrowDown, Radar, Loader2, Check, Users, AlertCircle, X, Send, LampDesk, Backpack as BackpackIcon, UserCheck, Zap } from 'lucide-react';
 import { OdometerCounter } from '../components/OdometerCounter';
 import { FaxHandleThumb } from '../components/FaxHandleThumb';
 import Link from 'next/link';
 import { getCollectionTheme, type CollectionKey } from '../lib/theme';
 import { disconnectWallet } from '../lib/disconnect';
+import { ensureWalletSession, sessionHeaders } from '../lib/wallet-session-client';
 import { SkinPanel } from '../components/SkinPanel';
 
 type RegisterStatus = 'idle' | 'registering' | 'registered' | 'error';
@@ -152,6 +153,11 @@ export default function PreRegisterPage() {
   const [mintedChonks, setMintedChonks] = useState<Set<string>>(new Set());
   /// Free-text filter on the holder wallet: matches address or ENS name.
   const [walletFilter, setWalletFilter] = useState('');
+  /// Deadfellaz aliases (tokenId -> dead<name>), for badges on the directory.
+  const [dfzAliases, setDfzAliases] = useState<Record<string, string>>({});
+  const [aliasName, setAliasName] = useState('');
+  const [aliasMsg, setAliasMsg] = useState('');
+  const [aliasBusy, setAliasBusy] = useState(false);
   // The header shows the connected wallet by ENS when it has one, even before it joins.
   useEffect(() => { if (walletAddress) void resolveEns([walletAddress]); }, [walletAddress]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ownedTokenIds, setOwnedTokenIds] = useState<number[]>([]);
@@ -200,6 +206,48 @@ export default function PreRegisterPage() {
       void resolveEns(items.map((e) => e.wallet));
     } catch {
       setEntries([]);
+    }
+  }
+
+  async function loadAliases() {
+    if (collection !== 'deadfellaz') { setDfzAliases({}); return; }
+    try {
+      const res = await fetch('/api/fax-alias?collection=deadfellaz', { cache: 'no-store' });
+      const json = (await res.json()) as { aliases?: Record<string, string> };
+      if (json.aliases) setDfzAliases(json.aliases);
+    } catch { /* badges are decorative */ }
+  }
+  useEffect(() => { void loadAliases(); }, [collection]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /// Claims `dead<name>@fax` for the dfz token in the handle field. The alias
+  /// binds to the token; ownership is re-verified on-chain server-side, so a
+  /// traded NFT's name belongs to whoever holds it now.
+  async function claimDeadAlias() {
+    setAliasMsg('');
+    if (!walletAddress) { setAliasMsg('Connect a wallet first.'); return; }
+    const tid = faxTokenId.trim();
+    if (!tid) { setAliasMsg('Select your Deadfellaz token in the fax handle field first.'); return; }
+    const name = aliasName.trim().toLowerCase();
+    if (!name) { setAliasMsg('Type a dead name first (e.g. deadjimmy).'); return; }
+    try {
+      setAliasBusy(true);
+      await ensureWalletSession(walletAddress, async () =>
+        (activeWallet as { getEthereumProvider?: () => Promise<{ request: (a: { method: string; params?: unknown[] }) => Promise<unknown> }> } | undefined)
+          ?.getEthereumProvider?.());
+      const res = await fetch('/api/fax-alias', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...sessionHeaders(walletAddress) },
+        body: JSON.stringify({ handle: `dfz.${tid}`, alias: name }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string; alias?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error || 'Claim failed');
+      setAliasMsg(`${json.alias}@fax is yours — it delivers to dfz.${tid}@fax.`);
+      setAliasName('');
+      void loadAliases();
+    } catch (err: unknown) {
+      setAliasMsg(err instanceof Error ? err.message : 'Claim failed');
+    } finally {
+      setAliasBusy(false);
     }
   }
 
@@ -381,7 +429,10 @@ export default function PreRegisterPage() {
       </header>
       <div className="mx-auto mb-5 grid max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-2">
         <div className="flex justify-start"><Link href="/?view=backpack" className="key-shadow flex items-center gap-1.5 border border-[#77705f] bg-[#d8d0bf] px-2 sm:px-3 py-2 text-[11px] sm:text-[12px] font-bold uppercase whitespace-nowrap"><BackpackIcon size={13} /> Backpack</Link></div>
-        <div className="flex justify-center"><Link href="/?view=delegate" className="key-shadow flex items-center gap-1.5 border border-[#77705f] bg-[#d8d0bf] px-2 sm:px-3 py-2 text-[11px] sm:text-[12px] font-bold uppercase whitespace-nowrap"><UserCheck size={13} /> Delegate</Link></div>
+        <div className="flex justify-center gap-2">
+          <Link href="/?view=delegate" className="key-shadow flex items-center gap-1.5 border border-[#77705f] bg-[#d8d0bf] px-2 sm:px-3 py-2 text-[11px] sm:text-[12px] font-bold uppercase whitespace-nowrap"><UserCheck size={13} /> Delegate</Link>
+          <Link href="/faucet" className="key-shadow flex items-center gap-1.5 border border-[#77705f] bg-[#d8d0bf] px-2 sm:px-3 py-2 text-[11px] sm:text-[12px] font-bold uppercase whitespace-nowrap"><Zap size={13} /> Faucet</Link>
+        </div>
         <div className="flex justify-end"><Link href="/" className="flex items-center gap-1.5 key-shadow border border-[#77705f] bg-[#d8d0bf] px-2 sm:px-3 py-2 text-[11px] sm:text-[12px] font-bold uppercase whitespace-nowrap"><LampDesk size={13} /> Office</Link></div>
       </div>
 
@@ -539,6 +590,39 @@ export default function PreRegisterPage() {
                 <span>{error}</span>
               </div>
             )}
+
+            {collection === 'deadfellaz' && (
+              <div className="border border-[#847d6e] bg-[#e5ded0] p-3">
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-[.16em] text-[#625e52]">
+                  Dead alias — name your Deadfellaz
+                </p>
+                <div className="flex min-w-0">
+                  <input
+                    value={aliasName}
+                    onChange={(e) => setAliasName(e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ''))}
+                    placeholder="deadjimmy"
+                    spellCheck={false}
+                    className="min-w-0 flex-1 border border-[#847d6e] bg-[#eee8dc] px-3 py-2 font-mono text-sm outline-none focus:border-[#e65b2f]"
+                  />
+                  <span className="border border-l-0 border-[#847d6e] bg-[#d5cebf] px-3 py-2 text-xs">@fax</span>
+                </div>
+                <button
+                  onClick={() => void claimDeadAlias()}
+                  disabled={aliasBusy || !aliasName}
+                  className="key-shadow mt-2 flex w-full items-center justify-center gap-2 border border-[#77705f] bg-[#d8d0bf] px-3 py-2 text-[11px] font-bold uppercase tracking-[.1em] hover:border-[#983b21] hover:bg-[#e65b2f] hover:text-white disabled:opacity-50"
+                >
+                  {aliasBusy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                  Claim dead name
+                </button>
+                <p className="mt-2 text-[10px] uppercase tracking-[.08em] text-[#847d6e]">
+                  Binds to the token in the fax handle field — deadjimmy@fax delivers to dfz.{faxTokenId || '####'}@fax.
+                  The name belongs to the NFT; its current holder can rename it.
+                </p>
+                {aliasMsg && (
+                  <p className={`mt-2 text-[11px] font-bold ${aliasMsg.includes('@fax is yours') ? 'text-[#456049]' : 'text-[#a94228]'}`}>{aliasMsg}</p>
+                )}
+              </div>
+            )}
           </div>
         </SkinPanel>
 
@@ -603,6 +687,9 @@ export default function PreRegisterPage() {
                       <NftThumbnail handle={entry.handle} collection={entry.collection} />
                       <div>
                         <p className="text-xs font-bold">{entry.handle}@fax</p>
+                        {entry.collection === 'deadfellaz' && dfzAliases[entry.handle.match(/\.(\d+)$/)?.[1] ?? ''] && (
+                          <p className="text-[11px] font-bold text-[#8a3e1e]">aka {dfzAliases[entry.handle.match(/\.(\d+)$/)?.[1] ?? '']}@fax</p>
+                        )}
                         <p className="text-[11px] uppercase tracking-wider text-[#625e52]">{ensNames[entry.wallet.toLowerCase()] ?? `${entry.wallet.slice(0, 6)}…${entry.wallet.slice(-4)}`}</p>
                       </div>
                     </div>
