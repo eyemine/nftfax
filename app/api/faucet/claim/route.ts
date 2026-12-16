@@ -5,7 +5,7 @@
 // display inside OgarVerse, rotating every 90 s (see app/lib/faucet.ts).
 
 import { NextRequest, NextResponse } from 'next/server';
-import { claimChonk, ipAllowed, verifyFaucetNumber } from '../../../lib/faucet';
+import { claimChonk, ipAllowed, resolveRecipient, verifyFaucetNumber } from '../../../lib/faucet';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -29,13 +29,16 @@ export async function POST(req: NextRequest) {
   const { collection, address, number } = body as { collection?: unknown; address?: unknown; number?: unknown };
   if (collection !== 'chonk')
     return NextResponse.json({ ok: false, error: 'Unknown machine' }, { status: 400, headers: CORS });
-  if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address))
-    return NextResponse.json({ ok: false, error: 'Paste a valid 0x… address' }, { status: 400, headers: CORS });
+  if (typeof address !== 'string' || !address.trim())
+    return NextResponse.json({ ok: false, error: 'Paste a 0x… address or name.eth' }, { status: 400, headers: CORS });
+  const recipient = await resolveRecipient(address);
+  if (!recipient)
+    return NextResponse.json({ ok: false, error: 'Cannot resolve that address — use 0x… or an ENS name' }, { status: 400, headers: CORS });
   if (!verifyFaucetNumber(number))
     return NextResponse.json({ ok: false, error: 'That is not the number on the machine' }, { status: 403, headers: CORS });
 
-  const result = await claimChonk(address as `0x${string}`);
+  const result = await claimChonk(recipient);
   if ('error' in result)
     return NextResponse.json({ ok: false, error: result.error }, { status: 409, headers: CORS });
-  return NextResponse.json(result, { headers: CORS });
+  return NextResponse.json({ ...result, to: recipient }, { headers: CORS });
 }

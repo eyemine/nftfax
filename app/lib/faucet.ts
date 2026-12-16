@@ -17,6 +17,7 @@ import { createHmac } from 'crypto';
 import { existsSync, readFileSync, mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync } from 'fs';
 import { dirname } from 'path';
 import { createPublicClient, createWalletClient, http, parseAbi, type Address, type Hex } from 'viem';
+import { normalize } from 'viem/ens';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base, mainnet } from 'viem/chains';
 import { BASE_CHAIN } from './contracts';
@@ -160,6 +161,22 @@ export async function claimChonk(address: Address): Promise<{ ok: true; tokenId:
   }
 }
 const pending = new Set<string>();
+
+// ---- recipient resolution ---------------------------------------------------
+// The in-world panel and /faucet page take either a raw 0x address or an ENS
+// name — the visitor has no wallet connected, so name.eth is the friendlier
+// thing to type. Resolution is on mainnet (ENS lives there regardless of the
+// recipient chain).
+export async function resolveRecipient(input: string): Promise<Address | null> {
+  const clean = input.trim().toLowerCase();
+  if (/^0x[0-9a-f]{40}$/.test(clean)) return clean as Address;
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(clean)) return null;
+  try {
+    return await mainnetClient.getEnsAddress({ name: normalize(clean) });
+  } catch {
+    return null;
+  }
+}
 
 // ---- POWNFT (Ethereum mainnet) — claimer pays their own gas -----------------
 

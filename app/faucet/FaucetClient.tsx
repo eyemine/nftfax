@@ -26,7 +26,7 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
   const [pow, setPow] = useState<PowStatus>({ remaining: null, open: null, contract: null });
   const [chonkAddress, setChonkAddress] = useState('');
   const [chonkBusy, setChonkBusy] = useState(false);
-  const [chonkTx, setChonkTx] = useState<{ tx: string; tokenId: string } | null>(null);
+  const [chonkTx, setChonkTx] = useState<{ tx: string; tokenId: string; to?: string } | null>(null);
   const [powTx, setPowTx] = useState('');
   const { login, authenticated, ready } = usePrivy();
   const { wallets } = useWallets();
@@ -60,7 +60,7 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || 'Claim failed');
-      setChonkTx({ tx: d.tx, tokenId: d.tokenId });
+      setChonkTx({ tx: d.tx, tokenId: d.tokenId, to: d.to });
     } catch (e) {
       setMsg(e instanceof Error ? e.message.slice(0, 140) : 'Claim failed');
     } finally {
@@ -136,16 +136,18 @@ export default function FaucetClient({ initialNumber }: { initialNumber: string 
             </p>
             {chonkTx ? (
               <>
-                <p style={{ fontSize: '0.85rem' }}>Chonk #{chonkTx.tokenId} sent.</p>
+                <p style={{ fontSize: '0.85rem' }}>
+                  Chonk #{chonkTx.tokenId} sent{chonkTx.to ? ` to ${chonkTx.to.slice(0, 6)}…${chonkTx.to.slice(-4)}` : ''}.
+                </p>
                 <a style={{ color: green, fontSize: '0.75rem', wordBreak: 'break-all' }}
                   href={`https://basescan.org/tx/${chonkTx.tx}`} target="_blank" rel="noreferrer">{chonkTx.tx}</a>
               </>
             ) : (
               <>
-                <input style={addrInput} placeholder="0x… recipient address"
+                <input style={addrInput} placeholder="0x… or name.eth"
                   value={chonkAddress} onChange={e => setChonkAddress(e.target.value.trim())} />
                 <button style={btn} onClick={claimChonk}
-                  disabled={chonkBusy || !/^0x[0-9a-fA-F]{40}$/.test(chonkAddress) || chonkRemaining === 0}>
+                  disabled={chonkBusy || !/^0x[0-9a-fA-F]{40}$|^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(chonkAddress) || chonkRemaining === 0}>
                   {chonkBusy ? 'DISPENSING…' : 'CLAIM CHONK'}
                 </button>
               </>
