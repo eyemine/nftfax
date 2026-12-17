@@ -1,10 +1,14 @@
 /// POST /api/tools/send-fax
 /// ERC-8257 agent tool endpoint (prototype for assessment).
 ///
-/// Body: { to, text, wallet, from? }
+/// Body: { to, text?, wallet, from?, image? }
 ///   to     — recipient fax handle: canonical `prefix.tokenId@fax`
 ///            (e.g. chonk.1234, dfz.7837, normie.42, atom.1999)
-///   text   — message body, rendered onto the transmission sheet (≤ 2000)
+///   text   — message body, rendered onto the transmission sheet (≤ 2000);
+///            optional when `image` carries the document
+///   image  — optional PNG (base64, ≤ 512 KB) faxed instead of the text sheet;
+///            when neither is supplied, the qualifying NFT's own metadata
+///            image becomes the document
 ///   wallet — caller's 0x address; must hold ≥1 token in a gated collection
 ///            (Chonks, Deadfellaz, Normies, POW NFT)
 ///   from   — optional: a `prefix.tokenId` handle the wallet owns becomes the
@@ -28,6 +32,10 @@ const WORKER_SECRET = process.env.WORKER_SECRET || '';
 const WEBHOOK_SECRET = process.env.NFTMAIL_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET || '';
 
 const BALANCE_ABI = parseAbi(['function balanceOf(address) view returns (uint256)']);
+const NFT_ABI = parseAbi([
+  'function tokenOfOwnerByIndex(address,uint256) view returns (uint256)',
+  'function tokenURI(uint256) view returns (string)',
+]);
 const baseClient = createPublicClient({ chain: base, transport: http('https://mainnet.base.org') });
 const mainnetClient = createPublicClient({ chain: mainnet, transport: http('https://ethereum-rpc.publicnode.com') });
 
@@ -51,6 +59,52 @@ async function holderOf(wallet: `0x${string}`): Promise<typeof GATED_COLLECTIONS
   return null;
 }
 
+const IPFS_GATEWAYS = ['https://ipfs.io/ipfs/', 'https://cloudflare-ipfs.com/ipfs/'];
+
+function uriToHttp(uri: string, gateway = 0): string | null {
+  if (uri.startsWith('ipfs://')) return IPFS_GATEWAYS[gateway] + uri.slice(7);
+  if (uri.startsWith('https://') || uri.startsWith('http://')) return uri;
+  return null;
+}
+
+// Fetches a token's metadata image, returned as a PNG/JPEG document.
+async function nftImage(c: typeof GATED_COLLECTIONS[number], tokenId: string): Promise<{ b64: string; format: 'png' | 'jpeg' } | null> {
+  let uri = '';
+  try {
+    uri = await c.client.readContract({ address: c.contract, abi: NFT_ABI, functionName: 'tokenURI', args: [BigInt(tokenId)] }) as string;
+  } catch { return null; }
+  let meta: { image?: string; image_url?: string } | null = null;
+  try {
+    if (uri.startsWith('data:')) {
+      meta = JSON.parse(Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64').toString('utf8'));
+    } else {
+      const u = uriToHttp(uri);
+      if (!u) return null;
+      const r = await fetch(u, { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) return null;
+      meta = await r.json() as typeof meta;
+    }
+  } catch { return null; }
+  const img = meta && (meta.image || meta.image_url);
+  if (typeof img !== 'string' || !img) return null;
+  if (img.startsWith('data:image/png')) return { b64: img.split(',')[1], format: 'png' };
+  if (img.startsWith('data:image/jpeg') || img.startsWith('data:image/jpg')) return { b64: img.split(',')[1], format: 'jpeg' };
+  for (let g = 0; g < IPFS_GATEWAYS.length; g++) {
+    const u = uriToHttp(img, g);
+    if (!u) break;
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout(10000) });
+      if (!r.ok) continue;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length < 8 || buf.length > 600000) continue;
+      if (buf[0] === 0x89 && buf[1] === 0x50) return { b64: buf.toString('base64'), format: 'png' };
+      if (buf[0] === 0xff && buf[1] === 0xd8) return { b64: buf.toString('base64'), format: 'jpeg' };
+      return null; // unsupported art format (svg, gif, webp…)
+    } catch { /* try next gateway */ }
+  }
+  return null;
+}
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -69,13 +123,22 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== 'object') return fail('Expected a JSON object');
-  const { to, text, wallet, from } = body as { to?: unknown; text?: unknown; wallet?: unknown; from?: unknown };
+  const { to, text, wallet, from, image } = body as { to?: unknown; text?: unknown; wallet?: unknown; from?: unknown; image?: unknown };
 
   if (typeof wallet !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(wallet))
     return fail('wallet: a 0x… address holding a gated token is required');
   if (typeof to !== 'string' || !to.trim()) return fail('to: a fax handle is required');
-  if (typeof text !== 'string' || !text.trim()) return fail('text: a message is required');
-  if (text.length > 2000) return fail('text: 2000 characters at most');
+  const note = typeof text === 'string' ? text.trim() : '';
+  if (note.length > 2000) return fail('text: 2000 characters at most');
+
+  // An image document: raw base64 or a data: URI, must actually be a PNG.
+  let imageB64: string | null = null;
+  if (typeof image === 'string' && image.trim()) {
+    imageB64 = image.trim().replace(/^data:image\/[a-z]+;base64,/i, '');
+    if (imageB64.length > 700000) return fail('image: 512 KB at most');
+    const head = Buffer.from(imageB64.slice(0, 32), 'base64');
+    if (head.length < 4 || head[0] !== 0x89 || head[1] !== 0x50) return fail('image: PNG only');
+  }
 
   // Recipient: alias rewrites to canonical, then the handle must parse.
   let handle = to.trim().toLowerCase();
@@ -113,7 +176,26 @@ export async function POST(req: NextRequest) {
   if (!held)
     return fail('Access requires holding a Chonks, Deadfellaz, Normies or POW NFT token', 403);
 
-  const sheet = renderFaxSheet(sender, handle, text.trim());
+  // Document: caller-supplied image > qualifying NFT artwork > text sheet.
+  // The NFT is the one ownership was just proven against — `from` names it
+  // explicitly, otherwise tokenOfOwnerByIndex finds the first held token.
+  let docB64 = imageB64;
+  let docFormat: 'png' | 'jpeg' = 'png';
+  if (!docB64) {
+    let tokenId = fromId ? fromId.tokenId : null;
+    if (!tokenId) {
+      tokenId = await held.client.readContract({ address: held.contract, abi: NFT_ABI, functionName: 'tokenOfOwnerByIndex', args: [wallet as `0x${string}`, BigInt(0)] })
+        .then((t) => String(t)).catch(() => null);
+    }
+    if (tokenId) {
+      const art = await nftImage(held, tokenId).catch(() => null);
+      if (art) { docB64 = art.b64; docFormat = art.format; }
+    }
+  }
+  if (!docB64) {
+    if (!note) return fail('No document: send text, an image, or a qualifying NFT with fetchable art', 422);
+    docB64 = renderFaxSheet(sender, handle, note).toString('base64');
+  }
 
   const res = await fetch(WORKER_URL, {
     method: 'POST',
@@ -123,11 +205,11 @@ export async function POST(req: NextRequest) {
       secret: WEBHOOK_SECRET,
       from: sender,
       to: handle,
-      format: 'png',
+      format: docFormat,
       colorMode: 'greyscale',
       channel: 'public',
-      dataBase64: sheet.toString('base64'),
-      coverNote: text.trim().slice(0, 140),
+      dataBase64: docB64,
+      coverNote: (note || `fax from ${sender}`).slice(0, 140),
       ownerWallet: wallet,
       source: 'agent-tool',
     }),
@@ -136,7 +218,7 @@ export async function POST(req: NextRequest) {
   if (!res.ok) return fail(data.error || `relay returned ${res.status}`, 502);
 
   return NextResponse.json(
-    { ok: true, transmissionId: data.id, trayUrl: data.trayUrl, to: handle, via: held.id },
+    { ok: true, transmissionId: data.id, trayUrl: data.trayUrl, to: handle, from: sender, via: held.id },
     { headers: CORS },
   );
 }

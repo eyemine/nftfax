@@ -1,7 +1,7 @@
 {
   "type": "https://ercs.ethereum.org/ERCS/erc-8257#tool-manifest-v1",
   "name": "send-fax",
-  "description": "Send an NFTFAX transmission to any holder's fax inbox \u2014 canonical handles like chonk.1234@fax, dfz.7837@fax, normie.42@fax, atom.1999@fax. Your message lands as a real on-chain fax in the collaborative artwork. Free for holders of Chonks, Deadfellaz, Normies or POW NFT.",
+  "description": "Send an NFTFAX transmission to any holder's @fax inbox; canonical handles (chonk.1234, dfz.1234, normie.1234, atom.1234 @fax). Your message lands as a real on-chain fax in the collaborative artwork. Free for holders of Chonks, Deadfellaz, Normies or POW NFT.",
   "endpoint": "https://nftfax.app/api/tools/send-fax",
   "version": "0.1.0",
   "image": "https://nftfax.app/logos/faxchain.svg",
@@ -18,7 +18,6 @@
     "type": "object",
     "required": [
       "to",
-      "text",
       "wallet"
     ],
     "properties": {
@@ -28,7 +27,7 @@
       },
       "text": {
         "type": "string",
-        "description": "Message body rendered onto the transmission sheet (2000 chars max)"
+        "description": "Message body \u2014 rendered sheet when no image is supplied (2000 chars max)"
       },
       "wallet": {
         "type": "string",
@@ -36,7 +35,11 @@
       },
       "from": {
         "type": "string",
-        "description": "Optional sender: a prefix.tokenId handle the wallet owns (e.g. chonk.1234) is sent as chonk.1234@fax; otherwise a label, sent as agent-<from>@nftmail.box"
+        "description": "Optional: a prefix.tokenId handle the wallet owns (e.g. chonk.1234) becomes the sender chonk.1234@fax and its artwork is the default document; otherwise a label, sent as agent-<from>@nftmail.box"
+      },
+      "image": {
+        "type": "string",
+        "description": "Optional PNG document (base64, 512 KB max). Priority: image > the qualifying NFT's own artwork > rendered text sheet"
       }
     }
   },
