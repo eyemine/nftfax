@@ -17,8 +17,7 @@
   "inputs": {
     "type": "object",
     "required": [
-      "to",
-      "wallet"
+      "to"
     ],
     "properties": {
       "to": {
@@ -28,10 +27,6 @@
       "text": {
         "type": "string",
         "description": "Message body \u2014 rendered sheet when no image is supplied (2000 chars max)"
-      },
-      "wallet": {
-        "type": "string",
-        "description": "Caller 0x address holding \u22651 token in a gated collection"
       },
       "from": {
         "type": "string",
@@ -115,5 +110,9 @@
       "recipient": "eip155:8453:0xf251ca37a80200f7afeff398da0338f4c1f01249",
       "protocol": "x402"
     }
-  ]
+  ],
+  "auth": {
+    "scheme": "x402",
+    "description": "POST without X-Payment to receive a 402 challenge (nonce + validity window). Sign a zero-value EIP-3009 transferWithAuthorization over USDC on Base and retry with X-Payment: base64({x402Version, scheme, network, payload:{signature, authorization}}). The recovered authorization.from is the gated wallet."
+  }
 }

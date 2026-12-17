@@ -1,26 +1,27 @@
 /// POST /api/tools/send-fax
 /// ERC-8257 agent tool endpoint (prototype for assessment).
 ///
-/// Body: { to, text?, wallet, from?, image? }
+/// Body: { to, text?, from?, image? }  Auth: X-Payment header (x402, 0-value)
 ///   to     — recipient fax handle: canonical `prefix.tokenId@fax`
 ///            (e.g. chonk.1234, dfz.7837, normie.42, atom.1999)
-///   text   — message body, rendered onto the transmission sheet (≤ 2000);
-///            optional when `image` carries the document
-///   image  — optional PNG (base64, ≤ 512 KB) faxed instead of the text sheet;
-///            when neither is supplied, the qualifying NFT's own metadata
-///            image becomes the document
-///   wallet — caller's 0x address; must hold ≥1 token in a gated collection
-///            (Chonks, Deadfellaz, Normies, POW NFT)
+///   text   — message body, rendered onto the transmission sheet (≤ 2000)
+///   image  — optional PNG (base64, ≤ 512 KB) faxed instead of the text sheet
 ///   from   — optional: a `prefix.tokenId` handle the wallet owns becomes the
-///            sender (chonk.1234@fax); anything else is a label sent as
-///            `agent-<from>@nftmail.box`
+///            sender (chonk.1234@fax) and its artwork the default document;
+///            anything else is a label, sent as `agent-<from>@nftmail.box`
 ///
-/// Returns { ok, transmissionId, trayUrl } or { ok: false, error }.
-/// Prototype auth is a plain wallet claim + balanceOf — the predicate/x402
-/// handshake and signature proofs are the refinement path, not this pass.
+/// Auth: callers POST without X-Payment first and get a 402 challenge
+/// (nonce + validity window). They sign a zero-value EIP-3009
+/// transferWithAuthorization over USDC on Base and retry with
+/// X-Payment: base64({x402Version, scheme, network, payload:{signature,
+/// authorization}}). The recovered `authorization.from` is the wallet —
+/// no claim possible. The signer must hold ≥1 token in a gated
+/// collection (Chonks, Deadfellaz, Normies, POW NFT).
+///
+/// Returns { ok, transmissionId, trayUrl, from, via } or { ok:false, error }.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createPublicClient, http, parseAbi } from 'viem';
+import { createPublicClient, http, parseAbi, verifyTypedData } from 'viem';
 import { base, mainnet } from 'viem/chains';
 import { parseFaxHandle, resolveFaxHandleOwner } from '@/app/lib/fax-ownership';
 import { resolveFaxAlias } from '@/app/lib/fax-alias';
@@ -102,6 +103,112 @@ async function nftImage(c: typeof GATED_COLLECTIONS[number], tokenId: string): P
   return null;
 }
 
+// ── x402 / EIP-3009 caller proof ──────────────────────────────────────────
+// Zero-value transferWithAuthorization over USDC on Base. The signature's
+// recovered `from` is the caller's wallet — the nonce we issued binds it to
+// this endpoint, so a signature can't be replayed or forged.
+export const runtime = 'nodejs';
+
+const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as const;
+const PAY_TO = '0xf251Ca37a80200f7AfefF398DA0338f4C1f01249' as const; // ghostagent.eth
+const CHALLENGE_TTL_MS = 120_000;
+
+const EIP712_DOMAIN = {
+  name: 'USD Coin',
+  version: '2',
+  chainId: 8453,
+  verifyingContract: USDC_BASE,
+} as const;
+const EIP712_TYPES = {
+  TransferWithAuthorization: [
+    { name: 'from', type: 'address' },
+    { name: 'to', type: 'address' },
+    { name: 'value', type: 'uint256' },
+    { name: 'validAfter', type: 'uint256' },
+    { name: 'validBefore', type: 'uint256' },
+    { name: 'nonce', type: 'bytes32' },
+  ],
+} as const;
+
+// Issued nonces. Single-process store — fine behind one container; swap for
+// the worker KV if this ever scales horizontally.
+const issued = new Map<string, number>();
+function pruneIssued() {
+  const now = Date.now();
+  if (issued.size > 10000) { issued.clear(); return; }
+  issued.forEach((exp, k) => { if (exp < now) issued.delete(k); });
+}
+
+function challenge402() {
+  pruneIssued();
+  const nonce = ('0x' + crypto.getRandomValues(new Uint8Array(32)).reduce((h, b) => h + b.toString(16).padStart(2, '0'), '')) as `0x${string}`;
+  const exp = Date.now() + CHALLENGE_TTL_MS;
+  issued.set(nonce, exp);
+  return NextResponse.json({
+    ok: false,
+    error: 'payment required',
+    x402Version: 1,
+    accepts: [{
+      scheme: 'exact',
+      network: 'eip155:8453',
+      maxAmountRequired: '0',
+      asset: USDC_BASE,
+      payTo: PAY_TO,
+      resource: 'https://nftfax.app/api/tools/send-fax',
+      description: 'send-fax: NFT-gated fax transmission. Zero-value signature proves wallet control.',
+      mimeType: 'application/json',
+      maxTimeoutSeconds: 120,
+      extra: { name: EIP712_DOMAIN.name, version: EIP712_DOMAIN.version, nonce, validBefore: Math.floor(exp / 1000) },
+    }],
+  }, { status: 402, headers: CORS });
+}
+
+interface XPayment {
+  x402Version: number;
+  scheme: string;
+  network: string;
+  payload: {
+    signature: `0x${string}`;
+    authorization: {
+      from: `0x${string}`; to: `0x${string}`; value: string;
+      validAfter: string; validBefore: string; nonce: `0x${string}`;
+    };
+  };
+}
+
+async function verifyXPayment(header: string): Promise<{ wallet: `0x${string}` } | { error: string }> {
+  let xp: XPayment;
+  try { xp = JSON.parse(Buffer.from(header, 'base64').toString('utf8')); }
+  catch { return { error: 'X-Payment: not base64 JSON' }; }
+  if (xp.x402Version !== 1 || xp.scheme !== 'exact' || xp.network !== 'eip155:8453')
+    return { error: 'X-Payment: unsupported scheme/network/version' };
+  const a = xp.payload && xp.payload.authorization;
+  const sig = xp.payload && xp.payload.signature;
+  if (!a || !sig) return { error: 'X-Payment: missing authorization or signature' };
+  if (a.to.toLowerCase() !== PAY_TO.toLowerCase()) return { error: 'X-Payment: wrong recipient' };
+  if (a.value !== '0' && a.value !== '0x0') return { error: 'X-Payment: send-fax is free — value must be 0' };
+  if (Number(a.validBefore) <= Math.floor(Date.now() / 1000)) return { error: 'X-Payment: expired' };
+  const exp = issued.get(a.nonce);
+  if (!exp || exp < Date.now()) return { error: 'X-Payment: unknown or expired nonce' };
+  issued.delete(a.nonce); // single use
+  let ok = false;
+  try {
+    ok = await verifyTypedData({
+      address: a.from,
+      domain: EIP712_DOMAIN,
+      types: EIP712_TYPES,
+      primaryType: 'TransferWithAuthorization',
+      message: {
+        from: a.from, to: a.to, value: BigInt(a.value),
+        validAfter: BigInt(a.validAfter), validBefore: BigInt(a.validBefore), nonce: a.nonce,
+      },
+      signature: sig,
+    });
+  } catch { return { error: 'X-Payment: malformed signature' }; }
+  if (!ok) return { error: 'X-Payment: signature does not recover to authorization.from' };
+  return { wallet: a.from.toLowerCase() as `0x${string}` };
+}
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -120,10 +227,16 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== 'object') return fail('Expected a JSON object');
-  const { to, text, wallet, from, image } = body as { to?: unknown; text?: unknown; wallet?: unknown; from?: unknown; image?: unknown };
+  // Caller proof: X-Payment carries a signed zero-value EIP-3009
+  // authorization; the recovered signer is the wallet.
+  const xp = req.headers.get('x-payment');
+  if (!xp) return challenge402();
+  const proof = await verifyXPayment(xp);
+  if ('error' in proof) return fail(proof.error, 402);
+  const wallet = proof.wallet;
 
-  if (typeof wallet !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(wallet))
-    return fail('wallet: a 0x… address holding a gated token is required');
+  const { to, text, from, image } = body as { to?: unknown; text?: unknown; from?: unknown; image?: unknown };
+
   if (typeof to !== 'string' || !to.trim()) return fail('to: a fax handle is required');
   const note = typeof text === 'string' ? text.trim() : '';
   if (note.length > 2000) return fail('text: 2000 characters at most');
@@ -158,18 +271,18 @@ export async function POST(req: NextRequest) {
   const fromId = fromHandle ? parseFaxHandle(fromHandle) : null;
   if (fromId) {
     const mine = await resolveFaxHandleOwner(fromHandle).catch(() => null);
-    if (!mine || mine.owner !== (wallet as string).toLowerCase())
+    if (!mine || mine.owner !== wallet.toLowerCase())
       return fail('from: that handle is not owned by wallet', 403);
     sender = `${fromHandle}@fax`;
     held = GATED_COLLECTIONS.find(c => c.id === fromId.collection) || null;
   } else {
-    const label = (typeof from === 'string' && from.trim() ? from.trim() : (wallet as string).slice(2, 8))
+    const label = (typeof from === 'string' && from.trim() ? from.trim() : wallet.slice(2, 8))
       .toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'agent';
     sender = `agent-${label}@nftmail.box`;
   }
 
   // Gate: the caller must hold a token in one of the gated collections.
-  if (!held) held = await holderOf(wallet as `0x${string}`).catch(() => null);
+  if (!held) held = await holderOf(wallet).catch(() => null);
   if (!held)
     return fail('Access requires holding a Chonks, Deadfellaz, Normies or POW NFT token', 403);
 
