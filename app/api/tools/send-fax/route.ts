@@ -32,10 +32,7 @@ const WORKER_SECRET = process.env.WORKER_SECRET || '';
 const WEBHOOK_SECRET = process.env.NFTMAIL_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET || '';
 
 const BALANCE_ABI = parseAbi(['function balanceOf(address) view returns (uint256)']);
-const NFT_ABI = parseAbi([
-  'function tokenOfOwnerByIndex(address,uint256) view returns (uint256)',
-  'function tokenURI(uint256) view returns (string)',
-]);
+const NFT_ABI = parseAbi(['function tokenURI(uint256) view returns (string)']);
 const baseClient = createPublicClient({ chain: base, transport: http('https://mainnet.base.org') });
 const mainnetClient = createPublicClient({ chain: mainnet, transport: http('https://ethereum-rpc.publicnode.com') });
 
@@ -177,20 +174,14 @@ export async function POST(req: NextRequest) {
     return fail('Access requires holding a Chonks, Deadfellaz, Normies or POW NFT token', 403);
 
   // Document: caller-supplied image > qualifying NFT artwork > text sheet.
-  // The NFT is the one ownership was just proven against — `from` names it
-  // explicitly, otherwise tokenOfOwnerByIndex finds the first held token.
+  // NFT artwork needs a tokenId, which only `from` supplies — none of the
+  // gated collections implement ERC721Enumerable, and public RPCs block
+  // getLogs scans, so an unnamed held token can't be located from here.
   let docB64 = imageB64;
   let docFormat: 'png' | 'jpeg' = 'png';
-  if (!docB64) {
-    let tokenId = fromId ? fromId.tokenId : null;
-    if (!tokenId) {
-      tokenId = await held.client.readContract({ address: held.contract, abi: NFT_ABI, functionName: 'tokenOfOwnerByIndex', args: [wallet as `0x${string}`, BigInt(0)] })
-        .then((t) => String(t)).catch(() => null);
-    }
-    if (tokenId) {
-      const art = await nftImage(held, tokenId).catch(() => null);
-      if (art) { docB64 = art.b64; docFormat = art.format; }
-    }
+  if (!docB64 && fromId) {
+    const art = await nftImage(held, fromId.tokenId).catch(() => null);
+    if (art) { docB64 = art.b64; docFormat = art.format; }
   }
   if (!docB64) {
     if (!note) return fail('No document: send text, an image, or a qualifying NFT with fetchable art', 422);

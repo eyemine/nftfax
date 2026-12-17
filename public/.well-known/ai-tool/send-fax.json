@@ -39,7 +39,7 @@
       },
       "image": {
         "type": "string",
-        "description": "Optional PNG document (base64, 512 KB max). Priority: image > the qualifying NFT's own artwork > rendered text sheet"
+        "description": "Optional PNG document (base64, 512 KB max). Priority: image > the from-NFT's own artwork > rendered text sheet"
       }
     }
   },
