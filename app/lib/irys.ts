@@ -29,6 +29,7 @@ interface IrysUploader {
   getPrice: (bytes: number) => Promise<bigint | { toString: () => string }>;
   getBalance: () => Promise<bigint | { toString: () => string }>;
   fund: (amount: bigint | string) => Promise<unknown>;
+  funder: { submitFundTransaction: (txId: string) => Promise<unknown> };
 }
 
 /// Upper bound on a single automatic top-up, in wei. A ~900KB fax costs a tiny
@@ -92,10 +93,63 @@ async function ensureFunded(irys: IrysUploader, bytes: number): Promise<void> {
       return;
     }
     console.log(`[irys] balance ${balance} < price ${price}, funding ${target} wei`);
-    await irys.fund(target);
-    console.log('[irys] funded');
+    await fundManually(irys, target);
   } catch (err) {
     console.error('[irys] ensureFunded failed (continuing anyway):', err);
+  }
+}
+
+// The SDK's fund() is broken on Base: it builds the funding transfer with
+// gasLimit 20994, just under the 21,000 intrinsic-gas minimum, so the tx is
+// rejected at broadcast ("intrinsic gas too low"). The funding mechanism is
+// a plain ETH transfer to the node's deposit address — replicated here with
+// correct gas via viem — but the balance only credits once the network is
+// told to evaluate the tx, via funder.submitFundTransaction(txid).
+// Verified end-to-end 2026-12-03 funding the Cryptographics archive upload.
+
+// Fallback if the node info endpoint is unreachable; matches /info base-eth.
+const IRYS_DEPOSIT_FALLBACK = "0x32Ed3Dc90CD5AE7b875A0ee7A86CA6D2fc72c635" as const;
+let _depositAddress: `0x${string}` | null = null;
+
+async function getDepositAddress(): Promise<`0x${string}`> {
+  if (_depositAddress) return _depositAddress;
+  try {
+    const res = await fetch("https://uploader.irys.xyz/info", { signal: AbortSignal.timeout(8000) });
+    const info = await res.json() as { addresses?: Record<string, string> };
+    const addr = info?.addresses?.["base-eth"];
+    _depositAddress = (addr ?? IRYS_DEPOSIT_FALLBACK) as `0x${string}`;
+  } catch {
+    _depositAddress = IRYS_DEPOSIT_FALLBACK;
+  }
+  return _depositAddress;
+}
+
+async function fundManually(irys: IrysUploader, amountWei: bigint): Promise<void> {
+  const { createWalletClient, createPublicClient, http } = await import("viem");
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const { base } = await import("viem/chains");
+
+  const pk = IRYS_PRIVATE_KEY!.startsWith("0x") ? IRYS_PRIVATE_KEY! : `0x${IRYS_PRIVATE_KEY}`;
+  const account = privateKeyToAccount(pk as `0x${string}`);
+  const wallet = createWalletClient({ account, chain: base, transport: http("https://mainnet.base.org") });
+  const publicClient = createPublicClient({ chain: base, transport: http("https://mainnet.base.org") });
+
+  const to = await getDepositAddress();
+  const hash = await wallet.sendTransaction({ to, value: amountWei, gas: BigInt(21000) });
+  console.log(`[irys] funding tx sent: ${hash}`);
+  await publicClient.waitForTransactionReceipt({ hash });
+
+  // Credit is not automatic: the network must be told to evaluate the tx.
+  // Retry once — the node may not have indexed the tx the instant it confirms.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await irys.funder.submitFundTransaction(hash);
+      console.log(`[irys] funding credited (tx submitted for evaluation)`);
+      return;
+    } catch (err) {
+      console.error(`[irys] submitFundTransaction attempt ${attempt} failed:`, err);
+      if (attempt === 1) await new Promise((r) => setTimeout(r, 8000));
+    }
   }
 }
 

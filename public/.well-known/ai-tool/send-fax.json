@@ -1,42 +1,108 @@
 {
   "type": "https://ercs.ethereum.org/ERCS/erc-8257#tool-manifest-v1",
   "name": "send-fax",
-  "description": "Send an NFTFAX transmission to any holder's fax inbox — canonical handles (chonk.N, dfz.N, normie.N, atom.N @fax) or dead* aliases. Your message lands as a real on-chain fax in the collaborative artwork. Free for holders of FAX CHAIN, Chonks, Deadfellaz, Normies or POW NFT.",
+  "description": "Send an NFTFAX transmission to any holder's fax inbox \u2014 canonical handles like chonk.1234@fax, dfz.7837@fax, normie.42@fax, atom.1999@fax. Your message lands as a real on-chain fax in the collaborative artwork. Free for holders of Chonks, Deadfellaz, Normies or POW NFT.",
   "endpoint": "https://nftfax.app/api/tools/send-fax",
   "version": "0.1.0",
   "image": "https://nftfax.app/logos/faxchain.svg",
-  "tags": ["nft", "fax", "messaging", "onchain", "nftfax", "base"],
+  "tags": [
+    "nft",
+    "fax",
+    "messaging",
+    "onchain",
+    "nftfax",
+    "base"
+  ],
   "creatorAddress": "0xf251ca37a80200f7afeff398da0338f4c1f01249",
   "inputs": {
     "type": "object",
-    "required": ["to", "text", "wallet"],
+    "required": [
+      "to",
+      "text",
+      "wallet"
+    ],
     "properties": {
-      "to": { "type": "string", "description": "Recipient fax handle — canonical prefix.tokenId@fax (chonk.N, dfz.N, normie.N, atom.N) or a dead* alias" },
-      "text": { "type": "string", "description": "Message body rendered onto the transmission sheet (2000 chars max)" },
-      "wallet": { "type": "string", "description": "Caller 0x address holding ≥1 token in a gated collection" },
-      "from": { "type": "string", "description": "Optional sender label (40 chars), sent as agent-<from>@nftmail.box" }
+      "to": {
+        "type": "string",
+        "description": "Recipient fax handle \u2014 prefix.tokenId@fax (e.g. chonk.1234@fax, dfz.7837@fax, normie.42@fax, atom.1999@fax)"
+      },
+      "text": {
+        "type": "string",
+        "description": "Message body rendered onto the transmission sheet (2000 chars max)"
+      },
+      "wallet": {
+        "type": "string",
+        "description": "Caller 0x address holding \u22651 token in a gated collection"
+      },
+      "from": {
+        "type": "string",
+        "description": "Optional sender: a prefix.tokenId handle the wallet owns (e.g. chonk.1234) is sent as chonk.1234@fax; otherwise a label, sent as agent-<from>@nftmail.box"
+      }
     }
   },
   "outputs": {
     "type": "object",
-    "required": ["ok"],
+    "required": [
+      "ok"
+    ],
     "properties": {
-      "ok": { "type": "boolean" },
-      "transmissionId": { "type": "string" },
-      "trayUrl": { "type": "string" },
-      "to": { "type": "string" },
-      "via": { "type": "string", "description": "Which gated collection granted access" },
-      "error": { "type": "string" }
+      "ok": {
+        "type": "boolean"
+      },
+      "transmissionId": {
+        "type": "string"
+      },
+      "trayUrl": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "via": {
+        "type": "string",
+        "description": "Which gated collection granted access"
+      },
+      "error": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string",
+        "description": "The sender address used on the transmission"
+      }
     }
   },
   "access": {
     "logic": "OR",
     "requirements": [
-      { "kind": "0xbdf8c428", "data": "0x000000000000000000000000cc121bf9e3a13d03eacd55e15495e3e8de61fac5", "label": "Hold any FAX CHAIN token on Base", "links": { "collection": "https://nftfax.app" } },
-      { "kind": "0xbdf8c428", "data": "0x00000000000000000000000007152bfde079b5319e5308c43fb1dbc9c76cb4f9", "label": "Hold any Chonk on Base", "links": { "buy": "https://opensea.io/collection/chonks" } },
-      { "kind": "0xbdf8c428", "data": "0x0000000000000000000000002acab3dea77832c09420663b0e1cb386031ba17b", "label": "Hold any Deadfellaz on Ethereum", "links": { "buy": "https://opensea.io/collection/deadfellaz" } },
-      { "kind": "0xbdf8c428", "data": "0x0000000000000000000000009eb6e2025b64f340691e424b7fe7022ffde12438", "label": "Hold any Normie on Ethereum", "links": { "buy": "https://opensea.io/collection/normies-nft" } },
-      { "kind": "0xbdf8c428", "data": "0x0000000000000000000000009abb7bddc43fa67c76a62d8c016513827f59be1b", "label": "Hold any POW NFT atom on Ethereum" }
+      {
+        "kind": "0xbdf8c428",
+        "data": "0x00000000000000000000000007152bfde079b5319e5308c43fb1dbc9c76cb4f9",
+        "label": "Hold any Chonk on Base",
+        "links": {
+          "buy": "https://opensea.io/collection/chonks"
+        }
+      },
+      {
+        "kind": "0xbdf8c428",
+        "data": "0x0000000000000000000000002acab3dea77832c09420663b0e1cb386031ba17b",
+        "label": "Hold any Deadfellaz on Ethereum",
+        "links": {
+          "buy": "https://opensea.io/collection/deadfellaz"
+        }
+      },
+      {
+        "kind": "0xbdf8c428",
+        "data": "0x0000000000000000000000009eb6e2025b64f340691e424b7fe7022ffde12438",
+        "label": "Hold any Normie on Ethereum",
+        "links": {
+          "buy": "https://opensea.io/collection/normies-nft"
+        }
+      },
+      {
+        "kind": "0xbdf8c428",
+        "data": "0x0000000000000000000000009abb7bddc43fa67c76a62d8c016513827f59be1b",
+        "label": "Hold any POW NFT atom on Ethereum"
+      }
     ]
   },
   "pricing": [

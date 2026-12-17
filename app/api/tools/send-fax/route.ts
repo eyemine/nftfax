@@ -3,11 +3,13 @@
 ///
 /// Body: { to, text, wallet, from? }
 ///   to     — recipient fax handle: canonical `prefix.tokenId@fax`
-///            (chonk.N / dfz.N / normie.N / atom.N) or a dead* alias
+///            (e.g. chonk.1234, dfz.7837, normie.42, atom.1999)
 ///   text   — message body, rendered onto the transmission sheet (≤ 2000)
 ///   wallet — caller's 0x address; must hold ≥1 token in a gated collection
-///            (FAX CHAIN, Chonks, Deadfellaz, Normies, POW NFT)
-///   from   — optional sender label (≤ 40), sent as `agent-<from>@nftmail.box`
+///            (Chonks, Deadfellaz, Normies, POW NFT)
+///   from   — optional: a `prefix.tokenId` handle the wallet owns becomes the
+///            sender (chonk.1234@fax); anything else is a label sent as
+///            `agent-<from>@nftmail.box`
 ///
 /// Returns { ok, transmissionId, trayUrl } or { ok: false, error }.
 /// Prototype auth is a plain wallet claim + balanceOf — the predicate/x402
@@ -32,7 +34,6 @@ const mainnetClient = createPublicClient({ chain: mainnet, transport: http('http
 // The composite gate: hold any token in one of these to use the tool.
 // (kind 0xbdf8c428 — IERC721Holding — in the manifest's access block.)
 export const GATED_COLLECTIONS = [
-  { id: 'faxchain', name: 'FAX CHAIN', contract: '0xcc121bf9e3a13d03eacd55e15495e3e8de61fac5' as const, client: baseClient },
   { id: 'chonk', name: 'Chonks', contract: '0x07152bfde079b5319e5308c43fb1dbc9c76cb4f9' as const, client: baseClient },
   { id: 'deadfellaz', name: 'Deadfellaz', contract: '0x2acab3dea77832c09420663b0e1cb386031ba17b' as const, client: mainnetClient },
   { id: 'normie', name: 'Normies', contract: '0x9eb6e2025b64f340691e424b7fe7022ffde12438' as const, client: mainnetClient },
@@ -84,18 +85,35 @@ export async function POST(req: NextRequest) {
     if (alias) handle = `${alias.handle}@fax`;
   }
   const identity = parseFaxHandle(handle);
-  if (!identity) return fail('to: use a canonical handle (chonk.N, dfz.N, normie.N, atom.N) or a dead* alias');
+  if (!identity) return fail('to: use a canonical handle (e.g. chonk.1234, dfz.7837, normie.42, atom.1999)');
   const owner = await resolveFaxHandleOwner(handle).catch(() => null);
   if (!owner) return fail(`to: ${handle} does not resolve to a token`, 404);
 
-  // Gate: the caller must hold a token in one of the gated collections.
-  const held = await holderOf(wallet as `0x${string}`).catch(() => null);
-  if (!held)
-    return fail('Access requires holding a FAX CHAIN, Chonks, Deadfellaz, Normies or POW NFT token', 403);
+  // Sender: `from` may name a fax handle the wallet actually owns — that token
+  // becomes the identity (chonk.1234@fax). Owning the named token also passes
+  // the gate on its own. Otherwise fall back to a label.
+  let sender: string;
+  let held: typeof GATED_COLLECTIONS[number] | null = null;
+  const fromHandle = typeof from === 'string' ? from.trim().toLowerCase().replace(/@.*$/, '') : '';
+  const fromId = fromHandle ? parseFaxHandle(fromHandle) : null;
+  if (fromId) {
+    const mine = await resolveFaxHandleOwner(fromHandle).catch(() => null);
+    if (!mine || mine.owner !== (wallet as string).toLowerCase())
+      return fail('from: that handle is not owned by wallet', 403);
+    sender = `${fromHandle}@fax`;
+    held = GATED_COLLECTIONS.find(c => c.id === fromId.collection) || null;
+  } else {
+    const label = (typeof from === 'string' && from.trim() ? from.trim() : (wallet as string).slice(2, 8))
+      .toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'agent';
+    sender = `agent-${label}@nftmail.box`;
+  }
 
-  const label = (typeof from === 'string' && from.trim() ? from.trim() : 'agent')
-    .toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'agent';
-  const sheet = renderFaxSheet(`agent-${label}@nftmail.box`, handle, text.trim());
+  // Gate: the caller must hold a token in one of the gated collections.
+  if (!held) held = await holderOf(wallet as `0x${string}`).catch(() => null);
+  if (!held)
+    return fail('Access requires holding a Chonks, Deadfellaz, Normies or POW NFT token', 403);
+
+  const sheet = renderFaxSheet(sender, handle, text.trim());
 
   const res = await fetch(WORKER_URL, {
     method: 'POST',
@@ -103,7 +121,7 @@ export async function POST(req: NextRequest) {
     body: JSON.stringify({
       action: 'setTrayDocument',
       secret: WEBHOOK_SECRET,
-      from: `agent-${label}@nftmail.box`,
+      from: sender,
       to: handle,
       format: 'png',
       colorMode: 'greyscale',
