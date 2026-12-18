@@ -26,16 +26,26 @@ import {
   isAddress,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { base } from 'viem/chains';
+import { base, mainnet } from 'viem/chains';
 import canonicalize from 'canonicalize';
 
 const METADATA_URI = 'https://nftfax.app/.well-known/ai-tool/send-fax.json';
 const LOCAL_MANIFEST = new URL('../public/.well-known/ai-tool/send-fax.json', import.meta.url);
 const REGISTRY = '0x265BB2DBFC0A8165C9A1941Eb1372F349baD2cf1';
 const PREDICATE = '0xc8721c9A776958FfFfEb602DA1b708bf1D318379'; // ERC721OwnerPredicate v0.2
-const CHONK = '0x07152bfde079b5319e5308C43fB1Dbc9C76cb4F9';
+const COLLECTIONS = {
+  base: ['0x07152bfde079b5319e5308C43fB1Dbc9C76cb4F9'],          // Chonk
+  mainnet: [                                                   // mainnet legs (same registry+predicate addresses)
+    '0x2acab3dea77832c09420663b0e1cb386031ba17b',              // Deadfellaz
+    '0x9eb6e2025b64f340691e424b7fe7022ffde12438',              // Normies
+    '0x9abb7bddc43fa67c76a62d8c016513827f59be1b',              // POW NFT
+  ],
+};
 const CREATOR = '0xf251ca37a80200f7afeff398da0338f4c1f01249';
-const RPC_URL = process.env.RPC_URL || 'https://mainnet.base.org';
+const args0 = process.argv.slice(2);
+const CHAIN_NAME = args0.includes('--chain') ? args0[args0.indexOf('--chain') + 1] : 'base';
+const CHAIN = CHAIN_NAME === 'mainnet' ? mainnet : base;
+const RPC_URL = process.env.RPC_URL || (CHAIN_NAME === 'mainnet' ? 'https://ethereum-rpc.publicnode.com' : 'https://mainnet.base.org');
 
 const REGISTRY_ABI = [
   ...parseAbi([
@@ -69,11 +79,11 @@ const PREDICATE_ABI = parseAbi([
   'function getCollections(uint256 toolId) view returns (address[])',
 ]);
 
-const args = process.argv.slice(2);
+const args = args0;
 const flag = (name) => args.includes(name);
 const argAfter = (name) => args[args.indexOf(name) + 1];
 
-const publicClient = createPublicClient({ chain: base, transport: http(RPC_URL) });
+const publicClient = createPublicClient({ chain: CHAIN, transport: http(RPC_URL) });
 
 async function loadManifest() {
   if (flag('--local')) return JSON.parse(readFileSync(LOCAL_MANIFEST, 'utf8'));
@@ -118,8 +128,8 @@ async function signerAccount() {
 }
 
 async function sendContract({ address, abi, functionName, args: callArgs, account }) {
-  const wallet = createWalletClient({ account, chain: base, transport: http(RPC_URL) });
-  const hash = await wallet.writeContract({ address, abi, functionName, args: callArgs, chain: base });
+  const wallet = createWalletClient({ account, chain: CHAIN, transport: http(RPC_URL) });
+  const hash = await wallet.writeContract({ address, abi, functionName, args: callArgs, chain: CHAIN });
   console.log(`  sent ${functionName}: ${hash}`);
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   console.log(`  confirmed in block ${receipt.blockNumber} (gas ${receipt.gasUsed})`);
@@ -155,17 +165,17 @@ async function main() {
   if (flag('--set-collections')) {
     const toolId = BigInt(argAfter('--set-collections'));
     const account = await signerAccount();
-    await sendContract({ address: PREDICATE, abi: PREDICATE_ABI, functionName: 'setCollections', args: [toolId, [CHONK]], account });
-    console.log(`Chonk gating set for toolId ${toolId}.`);
+    await sendContract({ address: PREDICATE, abi: PREDICATE_ABI, functionName: 'setCollections', args: [toolId, COLLECTIONS[CHAIN_NAME]], account });
+    console.log(`Collection gating set for toolId ${toolId} on ${CHAIN_NAME}.`);
     return;
   }
 
   console.log('send-fax — ERC-8257 registration');
   console.log(`  metadataURI:    ${METADATA_URI}`);
   console.log(`  manifestHash:   ${hash}`);
-  console.log(`  registry:       ${REGISTRY} (Base)`);
+  console.log(`  registry:       ${REGISTRY} (${CHAIN_NAME})`);
   console.log(`  accessPredicate:${PREDICATE} (ERC721OwnerPredicate v0.2)`);
-  console.log(`  gated set:      [${CHONK}] (Chonk — the only collection readable on Base)`);
+  console.log(`  gated set:      ${COLLECTIONS[CHAIN_NAME].join(', ')} (${CHAIN_NAME} legs)`);
 
   if (flag('--calldata')) {
     console.log('\nregisterTool calldata:');
@@ -190,8 +200,8 @@ async function main() {
       .find(Boolean);
     if (!registered) throw new Error('ToolRegistered event not found in receipt');
     console.log(`\n  toolId: ${registered.toolId}`);
-    await sendContract({ address: PREDICATE, abi: PREDICATE_ABI, functionName: 'setCollections', args: [registered.toolId, [CHONK]], account });
-    console.log(`\nRegistered and Chonk-gated. Verify:`);
+    await sendContract({ address: PREDICATE, abi: PREDICATE_ABI, functionName: 'setCollections', args: [registered.toolId, COLLECTIONS[CHAIN_NAME]], account });
+    console.log(`\nRegistered and gated on ${CHAIN_NAME}. Verify:`);
     console.log(`  node scripts/register-send-fax.mjs --status ${registered.toolId}`);
     console.log(`  npx @opensea/tool-sdk inspect --tool-id ${registered.toolId} --network base`);
     return;
