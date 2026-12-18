@@ -4,7 +4,7 @@
   "description": "Send an NFTFAX transmission to any holder's @fax inbox; canonical handles (chonk.1234, dfz.1234, normie.1234, atom.1234 @fax). Your message lands as a real on-chain fax in the collaborative artwork. Free for holders of Chonks, Deadfellaz, Normies or POW NFT.",
   "endpoint": "https://nftfax.app/api/tools/send-fax",
   "version": "0.1.0",
-  "image": "https://nftfax.app/logos/faxchain.svg",
+  "image": "https://nftfax.app/og/nftfax-square.png",
   "tags": [
     "nft",
     "fax",

@@ -6,6 +6,7 @@
 //   PRIVATE_KEY=0x… node scripts/register-send-fax.mjs --send
 //   PRIVATE_KEY=0x… node scripts/register-send-fax.mjs --set-collections <toolId>
 //   node scripts/register-send-fax.mjs --status <toolId>
+//   PRIVATE_KEY=0x… node scripts/register-send-fax.mjs --update <toolId>   (after a manifest edit)
 //
 // The signer MUST be the manifest's creatorAddress (ghostagent.eth,
 // 0xf251Ca37a80200f7AfefF398DA0338f4C1f01249) — the registry records
@@ -39,6 +40,7 @@ const RPC_URL = process.env.RPC_URL || 'https://mainnet.base.org';
 const REGISTRY_ABI = [
   ...parseAbi([
     'function registerTool(string metadataURI, bytes32 manifestHash, address accessPredicate) returns (uint256 toolId)',
+    'function updateToolMetadata(uint256 toolId, string newURI, bytes32 newHash)',
     'function hasAccess(uint256 toolId, address account, bytes data) view returns (bool)',
     'function toolCount() view returns (uint256)',
     'event ToolRegistered(uint256 indexed toolId, address indexed creator, address accessPredicate, string metadataURI, bytes32 manifestHash)',
@@ -132,6 +134,14 @@ async function main() {
     functionName: 'registerTool',
     args: [METADATA_URI, hash, PREDICATE],
   });
+
+  if (flag('--update')) {
+    const toolId = BigInt(argAfter('--update'));
+    const account = await signerAccount();
+    await sendContract({ address: REGISTRY, abi: REGISTRY_ABI, functionName: 'updateToolMetadata', args: [toolId, METADATA_URI, hash], account });
+    console.log(`On-chain manifestHash updated for toolId ${toolId}.`);
+    return;
+  }
 
   if (flag('--status')) {
     const toolId = BigInt(argAfter('--status'));
