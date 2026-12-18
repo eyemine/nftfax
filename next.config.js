@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  // resvg ships a native .node binding — keep it external so standalone
+  // tracing doesn't try to bundle it.
+  serverExternalPackages: ['@resvg/resvg-js'],
   images: {
     // Image URLs carry ?v=<bitmapRepairedAt> so a bitmap repaired in place is a
     // new URL to every cache. The optimizer rejects local URLs with a query

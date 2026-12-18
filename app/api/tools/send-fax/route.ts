@@ -27,6 +27,7 @@ import { parseFaxHandle, resolveFaxHandleOwner } from '@/app/lib/fax-ownership';
 import { resolveFaxAlias } from '@/app/lib/fax-alias';
 import { ipAllowed } from '@/app/lib/faucet';
 import { renderFaxSheet } from '@/app/lib/fax-text';
+import { Resvg } from '@resvg/resvg-js';
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
 const WORKER_SECRET = process.env.WORKER_SECRET || '';
@@ -65,13 +66,23 @@ function uriToHttp(uri: string, gateway = 0): string | null {
   return null;
 }
 
+// Rasterizes SVG artwork to a PNG document — most on-chain art (Chonks,
+// Normies, …) ships as data: SVG, which the fax renderer can't embed directly.
+function rasterizeSvg(svg: string | Buffer): { b64: string; format: 'png' } | null {
+  try {
+    const png = Buffer.from(new Resvg(svg, { fitTo: { mode: 'width', value: 1024 } }).render().asPng());
+    if (png.length > 600000) return null;
+    return { b64: png.toString('base64'), format: 'png' };
+  } catch { return null; }
+}
+
 // Fetches a token's metadata image, returned as a PNG/JPEG document.
 async function nftImage(c: typeof GATED_COLLECTIONS[number], tokenId: string): Promise<{ b64: string; format: 'png' | 'jpeg' } | null> {
   let uri = '';
   try {
     uri = await c.client.readContract({ address: c.contract, abi: NFT_ABI, functionName: 'tokenURI', args: [BigInt(tokenId)] }) as string;
   } catch { return null; }
-  let meta: { image?: string; image_url?: string } | null = null;
+  let meta: { image?: string; image_url?: string; poster?: string } | null = null;
   try {
     if (uri.startsWith('data:')) {
       meta = JSON.parse(Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64').toString('utf8'));
@@ -83,10 +94,20 @@ async function nftImage(c: typeof GATED_COLLECTIONS[number], tokenId: string): P
       meta = await r.json() as typeof meta;
     }
   } catch { return null; }
-  const img = meta && (meta.image || meta.image_url);
+  // `poster` first: POW NFT puts its mp4 under `image` and the print-optimised
+  // still under `poster`.
+  const img = meta && (meta.poster || meta.image || meta.image_url);
   if (typeof img !== 'string' || !img) return null;
   if (img.startsWith('data:image/png')) return { b64: img.split(',')[1], format: 'png' };
   if (img.startsWith('data:image/jpeg') || img.startsWith('data:image/jpg')) return { b64: img.split(',')[1], format: 'jpeg' };
+  if (img.startsWith('data:image/svg')) {
+    const comma = img.indexOf(',');
+    if (comma === -1) return null;
+    const svg = img.slice(0, comma).includes('base64')
+      ? Buffer.from(img.slice(comma + 1), 'base64')
+      : Buffer.from(decodeURIComponent(img.slice(comma + 1)), 'utf8');
+    return rasterizeSvg(svg);
+  }
   for (let g = 0; g < IPFS_GATEWAYS.length; g++) {
     const u = uriToHttp(img, g);
     if (!u) break;
@@ -97,7 +118,9 @@ async function nftImage(c: typeof GATED_COLLECTIONS[number], tokenId: string): P
       if (buf.length < 8 || buf.length > 600000) continue;
       if (buf[0] === 0x89 && buf[1] === 0x50) return { b64: buf.toString('base64'), format: 'png' };
       if (buf[0] === 0xff && buf[1] === 0xd8) return { b64: buf.toString('base64'), format: 'jpeg' };
-      return null; // unsupported art format (svg, gif, webp…)
+      const head = buf.subarray(0, 500).toString('utf8');
+      if ((r.headers.get('content-type') || '').includes('svg') || head.includes('<svg')) return rasterizeSvg(buf);
+      return null; // unsupported art format (gif, webp…)
     } catch { /* try next gateway */ }
   }
   return null;
