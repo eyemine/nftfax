@@ -12,6 +12,7 @@
 // msg.sender as creator. PRIVATE_KEY is read from the env only, never stored.
 
 import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import {
   createPublicClient,
   createWalletClient,
@@ -85,10 +86,24 @@ function manifestHashOf(manifest) {
   return { canonical, hash: keccak256(toBytes(canonical)) };
 }
 
-function signerAccount() {
-  const key = process.env.PRIVATE_KEY;
-  if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) {
-    console.error('PRIVATE_KEY=0x<64 hex> is required to send.');
+// Hidden prompt — the key never lands in shell history, env or scrollback.
+async function promptForKey() {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  rl._writeToOutput = () => {}; // mute the echoed characters
+  process.stdout.write('PRIVATE_KEY (hidden, ends with Enter): ');
+  return new Promise((resolve) => rl.question('', (answer) => {
+    rl.close();
+    process.stdout.write('\n');
+    resolve(answer.trim());
+  }));
+}
+
+async function signerAccount() {
+  let key = process.env.PRIVATE_KEY;
+  if (!key) key = await promptForKey();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) key = `0x${key}`;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) {
+    console.error('That does not look like a 64-hex private key.');
     process.exit(1);
   }
   const account = privateKeyToAccount(key);
@@ -129,7 +144,7 @@ async function main() {
 
   if (flag('--set-collections')) {
     const toolId = BigInt(argAfter('--set-collections'));
-    const account = signerAccount();
+    const account = await signerAccount();
     await sendContract({ address: PREDICATE, abi: PREDICATE_ABI, functionName: 'setCollections', args: [toolId, [CHONK]], account });
     console.log(`Chonk gating set for toolId ${toolId}.`);
     return;
@@ -150,7 +165,7 @@ async function main() {
   }
 
   if (flag('--send')) {
-    const account = signerAccount();
+    const account = await signerAccount();
     console.log(`  signer:         ${account.address}`);
     const receipt = await sendContract({ address: REGISTRY, abi: REGISTRY_ABI, functionName: 'registerTool', args: [METADATA_URI, hash, PREDICATE], account });
     const registered = receipt.logs
