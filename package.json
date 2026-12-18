@@ -25,6 +25,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "autoprefixer": "^10.4.21",
+    "canonicalize": "^5.1.0",
     "eslint": "^9.0.0",
     "eslint-config-next": "^16.2.10",
     "postcss": "^8.5.0",
