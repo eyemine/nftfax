@@ -29,6 +29,7 @@ import { ipAllowed } from '@/app/lib/faucet';
 import { renderFaxSheet } from '@/app/lib/fax-text';
 import { Resvg } from '@resvg/resvg-js';
 import { combineRasters, decodeRaster, glitchRaster } from '@/app/lib/xor-art';
+import { normieName } from '@/app/lib/normie-name';
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
 const WORKER_SECRET = process.env.WORKER_SECRET || '';
@@ -305,6 +306,15 @@ export async function POST(req: NextRequest) {
     sender = `agent-${label}@nftmail.box`;
   }
 
+  // Persona names for Normie senders/recipients — deterministic trait-derived
+  // agent names (same engine that names awakened agents), no manual aliasing.
+  const [fromName, toName] = await Promise.all([
+    fromId?.collection === 'normie' ? normieName(fromId.tokenId) : null,
+    identity.collection === 'normie' ? normieName(identity.tokenId) : null,
+  ]);
+  const senderLabel = fromName ? `${fromName} (${sender})` : sender;
+  const toLabel = toName ? `${toName} (${handle})` : handle;
+
   // Gate: the caller must hold a token in one of the gated collections.
   if (!held) held = await holderOf(wallet).catch(() => null);
   if (!held)
@@ -344,7 +354,7 @@ export async function POST(req: NextRequest) {
   }
   if (!docB64) {
     if (!note) return fail('No document: send text, an image, or a qualifying NFT with fetchable art', 422);
-    docB64 = renderFaxSheet(sender, handle, note).toString('base64');
+    docB64 = renderFaxSheet(senderLabel, toLabel, note).toString('base64');
   }
 
   const res = await fetch(WORKER_URL, {
@@ -359,7 +369,7 @@ export async function POST(req: NextRequest) {
       colorMode: 'greyscale',
       channel: 'public',
       dataBase64: docB64,
-      coverNote: (note || `fax from ${sender}`).slice(0, 140),
+      coverNote: (note || `fax from ${senderLabel}`).slice(0, 140),
       ownerWallet: wallet,
       source: 'agent-tool',
     }),
@@ -368,7 +378,7 @@ export async function POST(req: NextRequest) {
   if (!res.ok) return fail(data.error || `relay returned ${res.status}`, 502);
 
   return NextResponse.json(
-    { ok: true, transmissionId: data.id, trayUrl: data.trayUrl, to: handle, from: sender, via: held.id, mode: appliedMode },
+    { ok: true, transmissionId: data.id, trayUrl: data.trayUrl, to: handle, from: sender, via: held.id, mode: appliedMode, fromName, toName },
     { headers: CORS },
   );
 }
