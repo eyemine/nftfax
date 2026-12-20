@@ -1,0 +1,17 @@
+{
+  "type": "https://ercs.ethereum.org/ERCS/erc-8257#tool-manifest-v1",
+  "name": "send-fax (superseded)",
+  "description": "Superseded duplicate registration — use toolId 263 on Ethereum (or 1088 on Base for the Chonk leg). Canonical manifest: https://nftfax.app/.well-known/ai-tool/send-fax-mainnet.json",
+  "endpoint": "https://nftfax.app/api/tools/send-fax",
+  "version": "0.1.0",
+  "image": "https://nftfax.app/og/faxlogo-beige-sq.png",
+  "creatorAddress": "0xf251ca37a80200f7afeff398da0338f4c1f01249",
+  "inputs": {
+    "type": "object",
+    "properties": {}
+  },
+  "access": {
+    "logic": "OR",
+    "requirements": []
+  }
+}

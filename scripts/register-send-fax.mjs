@@ -46,7 +46,7 @@ const CHAIN = CHAIN_NAME === 'mainnet' ? mainnet : base;
 const RPC_URL = process.env.RPC_URL || (CHAIN_NAME === 'mainnet' ? 'https://ethereum-rpc.publicnode.com' : 'https://mainnet.base.org');
 // Each chain registers a manifest scoped to its own collections — keeps one
 // tile per collection page. --uri overrides the filename (rarely needed).
-const MANIFEST_FILE = args0.includes('--uri') ? args0[args0.indexOf('--uri') + 1] : (CHAIN_NAME === 'mainnet' ? 'send-fax-mainnet.json' : 'send-fax.json');
+const MANIFEST_FILE = args0.includes('--uri') ? args0[args0.indexOf('--uri') + 1] : args0.includes('--supersede') ? 'send-fax-superseded.json' : (CHAIN_NAME === 'mainnet' ? 'send-fax-mainnet.json' : 'send-fax.json');
 const METADATA_URI = `https://nftfax.app/.well-known/ai-tool/${MANIFEST_FILE}`;
 const LOCAL_MANIFEST = new URL(`../public/.well-known/ai-tool/${MANIFEST_FILE}`, import.meta.url);
 
@@ -153,6 +153,18 @@ async function main() {
     const account = await signerAccount();
     await sendContract({ address: REGISTRY, abi: REGISTRY_ABI, functionName: 'updateToolMetadata', args: [toolId, METADATA_URI, hash], account });
     console.log(`On-chain manifestHash updated for toolId ${toolId}.`);
+    return;
+  }
+
+  if (flag('--supersede')) {
+    // Tombstone a duplicate registration: re-point its manifest to the
+    // superseded stub and clear its predicate collections, so it stops
+    // matching collection pages. Registry entries can't be deleted.
+    const toolId = BigInt(argAfter('--supersede'));
+    const account = await signerAccount();
+    await sendContract({ address: REGISTRY, abi: REGISTRY_ABI, functionName: 'updateToolMetadata', args: [toolId, METADATA_URI, hash], account });
+    await sendContract({ address: PREDICATE, abi: PREDICATE_ABI, functionName: 'setCollections', args: [toolId, []], account });
+    console.log(`toolId ${toolId} superseded — manifest re-pointed, collections cleared.`);
     return;
   }
 
