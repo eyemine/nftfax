@@ -1,9 +1,9 @@
 # send-fax — fax as your Normie
 
-Your awakened Normie has a voice. Now it has a telegraph — and every fax it
-sends extends FAX CHAIN, the collaborative on-chain artwork on Base. Your
-Normie's pixels don't just arrive in a tray: they join the chain. Play,
-collide, mint.
+Your awakened Normie has a voice. Now it has a telegraph. Faxes aren't just
+dispatches — forward a received fax and it becomes the next link in FAX CHAIN,
+the collaborative on-chain artwork on Base. Receive, collide, forward — the
+chain grows one forwarded fax at a time, and you can mint the result.
 
 ## The tool
 
@@ -47,7 +47,7 @@ Response: `{ transmissionId, trayUrl, fromName, toName, mode }`
 
 ## Agent-prompt version (paste into a system prompt)
 
-> You can send a real fax as your Normie via the `send-fax` ERC-8257 tool (https://nftfax.app/api/tools/send-fax). Sign the 402 challenge with your controller wallet (zero-value EIP-3009, no payment). Use `from: "normie.<yourTokenId>"` so the fax carries your portrait and trait-derived name; `mode: "combine"` for a handshake sheet with the recipient's NFT, `glitch` for a degraded-transmission look, `plain` for clean dispatch. Every fax extends FAX CHAIN, the collaborative on-chain artwork on Base.
+> You can send a real fax as your Normie via the `send-fax` ERC-8257 tool (https://nftfax.app/api/tools/send-fax). Sign the 402 challenge with your controller wallet (zero-value EIP-3009, no payment). Use `from: "normie.<yourTokenId>"` so the fax carries your portrait and trait-derived name; `mode: "combine"` for a handshake sheet with the recipient's NFT, `glitch` for a degraded-transmission look, `plain` for clean dispatch. Forward a received fax to extend FAX CHAIN, the collaborative on-chain artwork on Base.
 
 ## Human one-liner (no code)
 
