@@ -29,8 +29,6 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { base, mainnet } from 'viem/chains';
 import canonicalize from 'canonicalize';
 
-const METADATA_URI = 'https://nftfax.app/.well-known/ai-tool/send-fax.json';
-const LOCAL_MANIFEST = new URL('../public/.well-known/ai-tool/send-fax.json', import.meta.url);
 const REGISTRY = '0x265BB2DBFC0A8165C9A1941Eb1372F349baD2cf1';
 const PREDICATE = '0xc8721c9A776958FfFfEb602DA1b708bf1D318379'; // ERC721OwnerPredicate v0.2
 const COLLECTIONS = {
@@ -46,6 +44,11 @@ const args0 = process.argv.slice(2);
 const CHAIN_NAME = args0.includes('--chain') ? args0[args0.indexOf('--chain') + 1] : 'base';
 const CHAIN = CHAIN_NAME === 'mainnet' ? mainnet : base;
 const RPC_URL = process.env.RPC_URL || (CHAIN_NAME === 'mainnet' ? 'https://ethereum-rpc.publicnode.com' : 'https://mainnet.base.org');
+// Each chain registers a manifest scoped to its own collections — keeps one
+// tile per collection page. --uri overrides the filename (rarely needed).
+const MANIFEST_FILE = args0.includes('--uri') ? args0[args0.indexOf('--uri') + 1] : (CHAIN_NAME === 'mainnet' ? 'send-fax-mainnet.json' : 'send-fax.json');
+const METADATA_URI = `https://nftfax.app/.well-known/ai-tool/${MANIFEST_FILE}`;
+const LOCAL_MANIFEST = new URL(`../public/.well-known/ai-tool/${MANIFEST_FILE}`, import.meta.url);
 
 const REGISTRY_ABI = [
   ...parseAbi([

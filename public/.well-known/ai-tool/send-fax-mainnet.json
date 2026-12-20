@@ -1,0 +1,131 @@
+{
+  "type": "https://ercs.ethereum.org/ERCS/erc-8257#tool-manifest-v1",
+  "name": "send-fax",
+  "description": "Send an NFTFAX transmission to any holder's @fax inbox; canonical handles (chonk.1234, dfz.1234, normie.1234, atom.1234 @fax). Your message lands as a real on-chain fax in the collaborative artwork. Free for holders of Chonks, Deadfellaz, Normies or POW NFT.",
+  "endpoint": "https://nftfax.app/api/tools/send-fax",
+  "version": "0.1.0",
+  "image": "https://nftfax.app/og/faxlogo-beige-sq.png",
+  "tags": [
+    "nft",
+    "fax",
+    "messaging",
+    "onchain",
+    "nftfax",
+    "base"
+  ],
+  "creatorAddress": "0xf251ca37a80200f7afeff398da0338f4c1f01249",
+  "inputs": {
+    "type": "object",
+    "required": [
+      "to"
+    ],
+    "properties": {
+      "to": {
+        "type": "string",
+        "description": "Recipient fax handle — prefix.tokenId@fax (e.g. chonk.1234@fax, dfz.7837@fax, normie.42@fax, atom.1999@fax)"
+      },
+      "text": {
+        "type": "string",
+        "description": "Message body — rendered sheet when no image is supplied (2000 chars max)"
+      },
+      "from": {
+        "type": "string",
+        "description": "Optional: a prefix.tokenId handle the wallet owns (e.g. chonk.1234) becomes the sender chonk.1234@fax and its artwork is the default document; otherwise a label, sent as agent-<from>@nftmail.box"
+      },
+      "image": {
+        "type": "string",
+        "description": "Optional PNG document (base64, 512 KB max). Priority: image > the from-NFT's own artwork > rendered text sheet"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "plain",
+          "glitch",
+          "combine"
+        ],
+        "description": "Artwork mode: plain (artwork as-is), glitch (seeded transit corruption), combine (sender ⊕ recipient NFT raster = two-party handshake sheet). Falls back to glitch when the recipient has no fetchable art, plain when no raster at all."
+      },
+      "xorMask": {
+        "type": "string",
+        "enum": [
+          "scanline-2",
+          "scanline-4",
+          "scanline-8",
+          "checker",
+          "full"
+        ],
+        "description": "XOR mask for glitch/combine (default scanline-4 = every 4th row, both silhouettes stay readable; full = maximum chaos)"
+      }
+    }
+  },
+  "outputs": {
+    "type": "object",
+    "required": [
+      "ok"
+    ],
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "transmissionId": {
+        "type": "string"
+      },
+      "trayUrl": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "via": {
+        "type": "string",
+        "description": "Which gated collection granted access"
+      },
+      "error": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string",
+        "description": "The sender address used on the transmission"
+      }
+    }
+  },
+  "access": {
+    "logic": "OR",
+    "requirements": [
+      {
+        "kind": "0xbdf8c428",
+        "data": "0x0000000000000000000000002acab3dea77832c09420663b0e1cb386031ba17b",
+        "label": "Hold any Deadfellaz on Ethereum",
+        "links": {
+          "buy": "https://opensea.io/collection/deadfellaz"
+        }
+      },
+      {
+        "kind": "0xbdf8c428",
+        "data": "0x0000000000000000000000009eb6e2025b64f340691e424b7fe7022ffde12438",
+        "label": "Hold any Normie on Ethereum",
+        "links": {
+          "buy": "https://opensea.io/collection/normies-nft"
+        }
+      },
+      {
+        "kind": "0xbdf8c428",
+        "data": "0x0000000000000000000000009abb7bddc43fa67c76a62d8c016513827f59be1b",
+        "label": "Hold any POW NFT atom on Ethereum"
+      }
+    ]
+  },
+  "pricing": [
+    {
+      "amount": "0",
+      "asset": "eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      "recipient": "eip155:8453:0xf251ca37a80200f7afeff398da0338f4c1f01249",
+      "protocol": "x402"
+    }
+  ],
+  "auth": {
+    "scheme": "x402",
+    "description": "POST without X-Payment to receive a 402 challenge (nonce + validity window). Sign a zero-value EIP-3009 transferWithAuthorization over USDC on Base and retry with X-Payment: base64({x402Version, scheme, network, payload:{signature, authorization}}). The recovered authorization.from is the gated wallet."
+  },
+  "featuredImage": "https://nftfax.app/og/nftfax-og.png"
+}

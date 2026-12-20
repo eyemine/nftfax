@@ -4,7 +4,7 @@
   "description": "Send an NFTFAX transmission to any holder's @fax inbox; canonical handles (chonk.1234, dfz.1234, normie.1234, atom.1234 @fax). Your message lands as a real on-chain fax in the collaborative artwork. Free for holders of Chonks, Deadfellaz, Normies or POW NFT.",
   "endpoint": "https://nftfax.app/api/tools/send-fax",
   "version": "0.1.0",
-  "image": "https://nftfax.app/og/nftfax-og-square.png",
+  "image": "https://nftfax.app/og/faxlogo-beige-sq.png",
   "tags": [
     "nft",
     "fax",
@@ -38,12 +38,22 @@
       },
       "mode": {
         "type": "string",
-        "enum": ["plain", "glitch", "combine"],
+        "enum": [
+          "plain",
+          "glitch",
+          "combine"
+        ],
         "description": "Artwork mode: plain (artwork as-is), glitch (seeded transit corruption), combine (sender ⊕ recipient NFT raster = two-party handshake sheet). Falls back to glitch when the recipient has no fetchable art, plain when no raster at all."
       },
       "xorMask": {
         "type": "string",
-        "enum": ["scanline-2", "scanline-4", "scanline-8", "checker", "full"],
+        "enum": [
+          "scanline-2",
+          "scanline-4",
+          "scanline-8",
+          "checker",
+          "full"
+        ],
         "description": "XOR mask for glitch/combine (default scanline-4 = every 4th row, both silhouettes stay readable; full = maximum chaos)"
       }
     }
@@ -89,27 +99,6 @@
         "links": {
           "buy": "https://opensea.io/collection/chonks"
         }
-      },
-      {
-        "kind": "0xbdf8c428",
-        "data": "0x0000000000000000000000002acab3dea77832c09420663b0e1cb386031ba17b",
-        "label": "Hold any Deadfellaz on Ethereum",
-        "links": {
-          "buy": "https://opensea.io/collection/deadfellaz"
-        }
-      },
-      {
-        "kind": "0xbdf8c428",
-        "data": "0x0000000000000000000000009eb6e2025b64f340691e424b7fe7022ffde12438",
-        "label": "Hold any Normie on Ethereum",
-        "links": {
-          "buy": "https://opensea.io/collection/normies-nft"
-        }
-      },
-      {
-        "kind": "0xbdf8c428",
-        "data": "0x0000000000000000000000009abb7bddc43fa67c76a62d8c016513827f59be1b",
-        "label": "Hold any POW NFT atom on Ethereum"
       }
     ]
   },
