@@ -28,6 +28,7 @@ import { resolveFaxAlias } from '@/app/lib/fax-alias';
 import { ipAllowed } from '@/app/lib/faucet';
 import { renderFaxSheet } from '@/app/lib/fax-text';
 import { Resvg } from '@resvg/resvg-js';
+import { combineRasters, decodeRaster, glitchRaster } from '@/app/lib/xor-art';
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
 const WORKER_SECRET = process.env.WORKER_SECRET || '';
@@ -309,15 +310,37 @@ export async function POST(req: NextRequest) {
   if (!held)
     return fail('Access requires holding a Chonks, Deadfellaz, Normies or POW NFT token', 403);
 
-  // Document: caller-supplied image > qualifying NFT artwork > text sheet.
-  // NFT artwork needs a tokenId, which only `from` supplies — none of the
-  // gated collections implement ERC721Enumerable, and public RPCs block
-  // getLogs scans, so an unnamed held token can't be located from here.
-  let docB64 = imageB64;
-  let docFormat: 'png' | 'jpeg' = 'png';
-  if (!docB64 && fromId) {
-    const art = await nftImage(held, fromId.tokenId).catch(() => null);
-    if (art) { docB64 = art.b64; docFormat = art.format; }
+  // Document: caller-supplied image > (mode-composited artwork) > sender NFT
+  // artwork > text sheet. NFT artwork needs a tokenId, which only `from`
+  // supplies — none of the gated collections implement ERC721Enumerable, and
+  // public RPCs block getLogs scans, so an unnamed held token can't be
+  // located from here.
+  const mode = body.mode === 'combine' || body.mode === 'glitch' ? body.mode : 'plain';
+  const xorMask = typeof body.xorMask === 'string' ? body.xorMask : 'scanline-4';
+  let art: { b64: string; format: 'png' | 'jpeg' } | null = imageB64 ? { b64: imageB64, format: 'png' } : null;
+  if (!art && fromId) art = await nftImage(held, fromId.tokenId).catch(() => null);
+  let docB64 = art?.b64 ?? null;
+  let docFormat: 'png' | 'jpeg' = art?.format ?? 'png';
+  let appliedMode: 'plain' | 'glitch' | 'combine' = 'plain';
+  if (mode !== 'plain' && art) {
+    const src = decodeRaster(art.b64, art.format);
+    if (src) {
+      const recipCol = GATED_COLLECTIONS.find(c => c.id === identity.collection);
+      const recip = mode === 'combine' && recipCol
+        ? await nftImage(recipCol, identity.tokenId).catch(() => null)
+        : null;
+      const rsrc = recip ? decodeRaster(recip.b64, recip.format) : null;
+      if (mode === 'combine' && rsrc) {
+        docB64 = combineRasters(src, rsrc, xorMask).toString('base64');
+        appliedMode = 'combine';
+      } else {
+        // glitch requested, or combine but the recipient has no fetchable
+        // raster — seeded transit corruption instead of failing the fax.
+        docB64 = glitchRaster(src, `${sender}->${handle}`, xorMask).toString('base64');
+        appliedMode = 'glitch';
+      }
+      docFormat = 'png';
+    }
   }
   if (!docB64) {
     if (!note) return fail('No document: send text, an image, or a qualifying NFT with fetchable art', 422);
@@ -345,7 +368,7 @@ export async function POST(req: NextRequest) {
   if (!res.ok) return fail(data.error || `relay returned ${res.status}`, 502);
 
   return NextResponse.json(
-    { ok: true, transmissionId: data.id, trayUrl: data.trayUrl, to: handle, from: sender, via: held.id },
+    { ok: true, transmissionId: data.id, trayUrl: data.trayUrl, to: handle, from: sender, via: held.id, mode: appliedMode },
     { headers: CORS },
   );
 }

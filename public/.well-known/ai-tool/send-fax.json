@@ -35,6 +35,16 @@
       "image": {
         "type": "string",
         "description": "Optional PNG document (base64, 512 KB max). Priority: image > the from-NFT's own artwork > rendered text sheet"
+      },
+      "mode": {
+        "type": "string",
+        "enum": ["plain", "glitch", "combine"],
+        "description": "Artwork mode: plain (artwork as-is), glitch (seeded transit corruption), combine (sender ⊕ recipient NFT raster = two-party handshake sheet). Falls back to glitch when the recipient has no fetchable art, plain when no raster at all."
+      },
+      "xorMask": {
+        "type": "string",
+        "enum": ["scanline-2", "scanline-4", "scanline-8", "checker", "full"],
+        "description": "XOR mask for glitch/combine (default scanline-4 = every 4th row, both silhouettes stay readable; full = maximum chaos)"
       }
     }
   },
