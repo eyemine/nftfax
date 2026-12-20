@@ -114,5 +114,5 @@
     "scheme": "x402",
     "description": "POST without X-Payment to receive a 402 challenge (nonce + validity window). Sign a zero-value EIP-3009 transferWithAuthorization over USDC on Base and retry with X-Payment: base64({x402Version, scheme, network, payload:{signature, authorization}}). The recovered authorization.from is the gated wallet."
   },
-  "featuredImage": "https://nftfax.app/og/nftfax-og.png"
+  "featuredImage": "https://nftfax.app/og/fax-hero.jpg"
 }
