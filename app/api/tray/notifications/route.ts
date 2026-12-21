@@ -22,6 +22,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getChainTimerMs } from '@/app/lib/fax-credits';
+import { getRevived, REVIVE_WINDOW_MS } from '@/app/lib/fax-revive';
 import { verifyFaxHandleOwner } from '@/app/lib/fax-ownership';
 import { requireSessionWallet } from '@/app/lib/wallet-session';
 
@@ -109,14 +110,25 @@ export async function GET(req: NextRequest) {
           cache: 'no-store',
         });
         if (!res.ok) return { handle, collection, actionable: 0 };
-        const { faxes = [] } = await res.json() as { faxes?: InboxFax[] };
+        const { faxes = [] } = await res.json() as { faxes?: (InboxFax & { id: string })[] };
+
+        // A paid revive stamps fax-revived:{id} — the link's clock restarts at
+        // the stamp with a fresh 72h window, so it counts as actionable again.
+        const revived = new Map<string, number>();
+        await Promise.all(faxes.map(async (f) => {
+          const at = await getRevived(f.id).catch(() => null);
+          if (at) revived.set(f.id, at);
+        }));
 
         const actionable = faxes.filter((f) => {
           if (f.channel === 'private' || f.encrypted) return false;
           if (f.forwarded) return false;
-          const duration = f.chainTimerDuration
-            || getChainTimerMs(f.chainDepth || 1, !!f.sourceMintedBase);
-          return (now - (f.createdAt ?? 0)) <= duration;
+          const revivedAt = revived.get(f.id);
+          const duration = revivedAt
+            ? REVIVE_WINDOW_MS
+            : (f.chainTimerDuration
+              || getChainTimerMs(f.chainDepth || 1, !!f.sourceMintedBase));
+          return (now - Math.max(f.createdAt ?? 0, revivedAt ?? 0)) <= duration;
         }).length;
 
         return { handle, collection, actionable };

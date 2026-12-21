@@ -14,6 +14,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { transferForwardCredit, getChainTimerMs, earnSendCredit, setLastForwarded } from '@/app/lib/fax-credits';
+import { getRevived, REVIVE_WINDOW_MS } from '@/app/lib/fax-revive';
 import { verifyFaxHandleOwner, parseFaxHandle, resolveFaxHandleOwner } from '@/app/lib/fax-ownership';
 import { resolveFaxAlias } from '@/app/lib/fax-alias';
 import { requireSessionWallet } from '@/app/lib/wallet-session';
@@ -45,7 +46,7 @@ function matchesFormat(base64: string, format: string): boolean {
   }
 }
 
-async function getChainDocument(id: string): Promise<{ dataBase64: string; from: string; to?: string; chainDepth?: number; chainTimerDuration?: number; sourceMintedBase?: boolean } | null> {
+async function getChainDocument(id: string): Promise<{ dataBase64: string; from: string; to?: string; chainDepth?: number; chainTimerDuration?: number; sourceMintedBase?: boolean; createdAt?: number } | null> {
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (WORKER_SECRET) headers['X-Worker-Secret'] = WORKER_SECRET;
@@ -106,8 +107,9 @@ export async function POST(req: NextRequest) {
     }
 
     let isForward = false;
+    let revivedAt: number | null = null;
     let rawDataBase64: string | undefined;
-    let chain: { dataBase64: string; from: string; to?: string; chainDepth?: number; sourceMintedBase?: boolean } | null = null;
+    let chain: { dataBase64: string; from: string; to?: string; chainDepth?: number; chainTimerDuration?: number; sourceMintedBase?: boolean; createdAt?: number } | null = null;
 
     if (chainTrayId) {
       chain = await getChainDocument(chainTrayId);
@@ -120,6 +122,22 @@ export async function POST(req: NextRequest) {
       const chainToLocal = chain.to.split('@')[0].toLowerCase();
       if (chainToLocal !== fromLabel.toLowerCase()) {
         return NextResponse.json({ error: 'You can only forward faxes sent to you' }, { status: 403 });
+      }
+      // Decay enforcement (was client-side only): an expired hop can't be
+      // forwarded — revive it first. A paid revive stamps the doc id and the
+      // window restarts at REVIVE_WINDOW_MS from the stamp, not createdAt.
+      // Missing createdAt (lost jam data) is treated as fresh, not blocked.
+      revivedAt = await getRevived(chainTrayId).catch(() => null);
+      if (chain.createdAt != null) {
+        const windowMs = revivedAt
+          ? REVIVE_WINDOW_MS
+          : (chain.chainTimerDuration ?? getChainTimerMs(chain.chainDepth || 1, !!chain.sourceMintedBase));
+        if (windowMs <= 0 || Date.now() - Math.max(chain.createdAt, revivedAt ?? 0) > windowMs) {
+          return NextResponse.json(
+            { error: 'LINE JAMMED — this link expired.' + ((chain.chainDepth ?? 1) <= 5 ? ' Revive it (0.002 ETH tip to the sender) to forward it.' : ' Hop 6+ links cannot be revived.'), revivable: (chain.chainDepth ?? 1) <= 5 },
+            { status: 410 },
+          );
+        }
       }
       isForward = true;
       rawDataBase64 = dataBase64 || chain.dataBase64;
@@ -181,7 +199,9 @@ export async function POST(req: NextRequest) {
       ? (body.sourceMintedBase ?? chain?.sourceMintedBase ?? false)
       : false;
     const nextHop = isForward ? sourceChainDepth + 1 : 1;
-    const chainTimerDuration = getChainTimerMs(nextHop, sourceMintedBase);
+    // A revived hop births a full-window link regardless of depth — the decay
+    // table already ran the chain to death once.
+    const chainTimerDuration = revivedAt ? REVIVE_WINDOW_MS : getChainTimerMs(nextHop, sourceMintedBase);
     let toLocal = (to || '').split('@')[0].toLowerCase();
 
     // Alias resolution: `deadjimmy@fax` rewrites to the canonical handle the

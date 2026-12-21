@@ -16,7 +16,7 @@ import { Loader2, Send, Coins, Archive, Clock, Lock, LayersArrowDown, X, Upload,
 import { compositeChain, prepareImage, CHAIN_OPS, type ChainOp, type OverlayPlacement } from '../lib/image';
 import { MINT_CONFIG, SAVE_CONFIG, isPlaceholderAddress, switchToChain, MINT_PAUSED, MINT_RESUME_AT } from '../lib/contracts';
 import { buildMintTx, sendMintTx, pinFaxMetadata, pinFaxMetadataFull, encodeSaveFax, parseFaxIdentity, checkMintFundsEligibility, TierMintedOutError } from '../lib/fax-mint';
-import { DEFAULT_JAM_MS, getChainTimerMs, MAX_CREDITS } from '../lib/fax-credits';
+import { DEFAULT_JAM_MS, FADE_MS, getChainTimerMs, MAX_CREDITS } from '../lib/fax-credits';
 import { tierForChainDepth } from '../lib/tiers';
 import { awaitPendingSession, ensureWalletSession, sessionHeaders } from '../lib/wallet-session-client';
 import { FaxHandleThumb } from './FaxHandleThumb';
@@ -68,6 +68,9 @@ interface InboxFax {
   reroutedAt?: number | null;
   pinnedURI?: string | null;
   coverNote?: string;
+  /// Timestamp of the last paid revive — the decay clock restarts from here
+  /// with a fresh 72h window (FADE_MS), set by /api/tray/[id]/revive.
+  revivedAt?: number;
 }
 
 interface RelaySuggestion {
@@ -742,6 +745,74 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
     setRerouteTo('');
   }
 
+  /// Decay state, revive-aware. A paid revive resets the clock to the stamp
+  /// (fresh 72h window); a hop birthed by a revived forward carries a positive
+  /// chainTimerDuration even past hop 11, so "dead" means: past hop 11 with no
+  /// revive and no granted timer.
+  function jamState(fax: InboxFax): { elapsed: number; jamMs: number; isDead: boolean; jammed: boolean } {
+    const revivedAt = fax.revivedAt || 0;
+    const depth = fax.chainDepth || 1;
+    const jamMs = revivedAt
+      ? FADE_MS
+      : (fax.chainTimerDuration || getChainTimerMs(depth, !!fax.sourceMintedBase) || DEFAULT_JAM_MS);
+    const elapsed = now - Math.max(fax.createdAt, revivedAt);
+    const isDead = depth > 11 && !revivedAt && !(fax.chainTimerDuration && fax.chainTimerDuration > 0);
+    return { elapsed, jamMs, isDead, jammed: isDead || elapsed > jamMs };
+  }
+
+  /// Pays the dying fax's sender a 0.002 ETH tip on Base, then posts the hash
+  /// so /api/tray/[id]/revive can stamp the fax and restart the decay clock.
+  async function reviveFax(fax: InboxFax) {
+    setBusyId(fax.id);
+    setNotice('');
+    try {
+      await ensureWalletSession(wallet, getEthereumProvider);
+      const info = await fetch(`/api/tray/${fax.id}/revive`, { cache: 'no-store' })
+        .then((r) => r.json()) as { payee?: string; amountWei?: string; error?: string; blockedReason?: string };
+      if (!info.payee || !info.amountWei) {
+        throw new Error(info.blockedReason || info.error || 'Could not resolve who to pay for the revive.');
+      }
+
+      // Same provider resolution as mint: Privy's active wallet first, the
+      // injected provider as fallback, all under a hard timeout.
+      let provider: Eip1193Provider | undefined;
+      if (getEthereumProvider) {
+        provider = await Promise.race([
+          getEthereumProvider().catch(() => undefined),
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), PROVIDER_TIMEOUT_MS)),
+        ]);
+      }
+      if (!provider && typeof window !== 'undefined') {
+        provider = (window as { ethereum?: Eip1193Provider }).ethereum ?? undefined;
+      }
+      if (!provider) throw new Error('No wallet provider — connect a wallet that can send on Base.');
+
+      setNotice('Switching to Base…');
+      await switchToChain(provider, MINT_CONFIG.chain);
+      setNotice('Confirm the 0.002 ETH revive tip — it pays the wallet that sent this fax.');
+      const txHash = await provider.request({
+        method: 'eth_sendTransaction',
+        params: [{ from: wallet, to: info.payee, value: info.amountWei }],
+      });
+      if (typeof txHash !== 'string') throw new Error('Wallet did not return a transaction hash.');
+
+      setNotice('Revive tip sent — confirming on Base…');
+      const res = await fetch(`/api/tray/${fax.id}/revive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...sessionHeaders(wallet) },
+        body: JSON.stringify({ txHash, ownerWallet: wallet }),
+      });
+      const data = await res.json() as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Revive could not be confirmed on Base.');
+      setNotice('LINE UNJAMMED — fresh 72h window. Forward it to keep the chain alive.');
+      await load();
+    } catch (cause: unknown) {
+      setNotice(cause instanceof Error ? cause.message : 'Revive failed');
+    } finally {
+      setBusyId('');
+    }
+  }
+
   async function deleteFax(fax: InboxFax) {
     setBusyId(fax.id);
     setNotice('');
@@ -901,14 +972,10 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 max-w-[75%]">
         {displayedFaxes.map((fax) => {
-          const sourceMinted = !!fax.sourceMintedBase;
-          const chainDepth = fax.chainDepth || 1;
-          const jamMs = fax.chainTimerDuration || getChainTimerMs(chainDepth, sourceMinted) || DEFAULT_JAM_MS;
-          const elapsed = now - fax.createdAt;
+          const { elapsed, jamMs, jammed: jammedNow } = jamState(fax);
           const msLeftToJam = jamMs - elapsed;
           const permanent = !!fax.savedGnosis || !!fax.mintedBase;
-          const isDead = chainDepth > 11;
-          const jammed = activeTab === 'inbox' && !permanent && (isDead || elapsed > jamMs);
+          const jammed = activeTab === 'inbox' && !permanent && jammedNow;
           const canForward = activeTab !== 'sent' && !permanent && !jammed && !fax.forwarded && !fax.encrypted;
           return (
             <div key={fax.id} onClick={() => openDetail(fax)} className="machine-shadow cursor-pointer overflow-hidden border border-[#8f8878] bg-[#c8c0ae] hover:ring-2 hover:ring-[#e65b2f]">
@@ -955,11 +1022,25 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                 })()}
                 {activeTab === 'inbox' && !permanent && !jammed && !fax.forwarded && !fax.encrypted && <p className="text-[11px] uppercase tracking-wide text-[#6e685a]">Forward to unlock Base mint</p>}
                 {activeTab === 'inbox' && !permanent && jammed && !fax.encrypted && <p className="text-[11px] uppercase tracking-wide text-[#a94228]">LINE JAMMED — start a new chain with {fax.from}</p>}
-                {activeTab === 'inbox' && !permanent && jammed && !fax.encrypted && (
-                  <button onClick={(e) => { e.stopPropagation(); void deleteFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#a94228] underline hover:text-[#c0392b] disabled:opacity-50">
-                    {busyId === fax.id ? 'Deleting…' : 'Delete'}
-                  </button>
+                {activeTab === 'inbox' && !permanent && jammed && !fax.encrypted && (fax.chainDepth || 1) <= 5 && (
+                  <span className="flex items-center gap-3">
+                    <button onClick={(e) => { e.stopPropagation(); void reviveFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#26417d] underline hover:text-[#3d6fd6] disabled:opacity-50">
+                      {busyId === fax.id ? 'Reviving…' : 'Revive · 0.002 ETH'}
+                    </button>
+                    <button onClick={(e) => { e.stopPropagation(); void deleteFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#a94228] underline hover:text-[#c0392b] disabled:opacity-50">
+                      {busyId === fax.id ? 'Deleting…' : 'Delete'}
+                    </button>
+                  </span>
                 )}
+                {activeTab === 'inbox' && !permanent && jammed && !fax.encrypted && (fax.chainDepth || 1) > 5 && (
+                  <span className="flex items-center gap-3">
+                    <p className="text-[11px] uppercase tracking-wide text-[#a94228]">Hop 6+ — terminal</p>
+                    <button onClick={(e) => { e.stopPropagation(); void deleteFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#a94228] underline hover:text-[#c0392b] disabled:opacity-50">
+                      {busyId === fax.id ? 'Deleting…' : 'Delete'}
+                    </button>
+                  </span>
+                )}
+                {activeTab === 'inbox' && !permanent && !jammed && !!fax.revivedAt && <p className="text-[11px] uppercase tracking-wide text-[#456049]">Revived — 72h window</p>}
                 {activeTab === 'sent' && fax.forwarded && !fax.mintedBase && <p className="text-[11px] uppercase tracking-wide text-[#26417d]">Mint available — click to mint</p>}
               </div>
             </div>
@@ -1002,8 +1083,8 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                         <FaxThumb
                           id={displayId}
                           encrypted={compositePreview ? false : selected.encrypted}
-                          elapsed={compositePreview ? 0 : isForwardedImage ? 0 : now - selected.createdAt}
-                          jammed={activeTab === 'inbox' && !compositePreview && !isForwardedImage && !selected.savedGnosis && !selected.mintedBase && (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase))}
+                          elapsed={compositePreview ? 0 : isForwardedImage ? 0 : now - Math.max(selected.createdAt, selected.revivedAt || 0)}
+                          jammed={activeTab === 'inbox' && !compositePreview && !isForwardedImage && !selected.savedGnosis && !selected.mintedBase && jamState(selected).jammed}
                           overrideSrc={compositePreview || undefined}
                           className="h-full"
                           zoom={previewZoom}
@@ -1088,6 +1169,18 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                   <div className="mb-5 border-l-4 border-[#8f8878] bg-[#e7e0d1] p-3">
                     <p className="mb-1 text-[10px] font-bold uppercase tracking-[.16em] text-[#6e685a]">Cover note</p>
                     <p className="text-[12px] font-normal normal-case text-[#3a362c]">{selected.coverNote}</p>
+                  </div>
+                )}
+
+                {/* Revive panel for jammed inbox faxes — pays the sender a
+                    0.002 ETH tip on Base for a fresh 72h window. */}
+                {activeTab === 'inbox' && !selected.forwarded && !selected.mintedBase && !selected.savedGnosis && !selected.encrypted && (selected.chainDepth || 1) <= 5 && jamState(selected).jammed && (
+                  <div className="mb-5 border-2 border-[#b85a2f] bg-[#f5dcc8] p-4">
+                    <p className="mb-2 text-[12px] font-bold uppercase tracking-[.14em] text-[#8a3e1e]">⚡ Line jammed</p>
+                    <p className="mb-3 text-[12px] text-[#4a4638]">This link expired before it was forwarded. Tip {selected.from} 0.002 ETH on Base to defib it — a fresh 72-hour window, then forward to keep the chain alive.</p>
+                    <button onClick={() => void reviveFax(selected)} disabled={busyId === selected.id} className="key-shadow w-full border border-[#983b21] bg-[#e65b2f] px-3 py-3 text-[12px] font-black uppercase text-white disabled:opacity-50">
+                      {busyId === selected.id ? 'Reviving…' : 'Revive · 0.002 ETH'}
+                    </button>
                   </div>
                 )}
 

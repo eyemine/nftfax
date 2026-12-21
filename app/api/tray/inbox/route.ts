@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { parseFaxHandle, verifyFaxHandleOwner } from '@/app/lib/fax-ownership';
 import { requireSessionWallet } from '@/app/lib/wallet-session';
+import { getRevived } from '@/app/lib/fax-revive';
 
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
@@ -80,11 +81,16 @@ export async function GET(req: NextRequest) {
       body: JSON.stringify({ action: 'listTrayInbox', local }),
       cache: 'no-store',
     });
-    const data = await res.json() as { faxes?: Array<{ channel?: string; encrypted?: boolean }> };
+    const data = await res.json() as { faxes?: Array<{ id: string; channel?: string; encrypted?: boolean; revivedAt?: number }> };
 
     // Standalone app is PUBLIC chain-letter only — filter out any private/encrypted faxes.
     if (Array.isArray(data.faxes)) {
       data.faxes = data.faxes.filter((f) => f.channel !== 'private' && !f.encrypted);
+      // Merge revive stamps: a paid revive resets the decay clock client-side.
+      await Promise.all(data.faxes.map(async (f) => {
+        const revivedAt = await getRevived(f.id);
+        if (revivedAt) f.revivedAt = revivedAt;
+      }));
     }
 
     return NextResponse.json(data, { status: res.status, headers: NO_STORE });
