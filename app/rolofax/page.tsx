@@ -155,8 +155,8 @@ export default function PreRegisterPage() {
   const [walletFilter, setWalletFilter] = useState('');
   /// Deadfellaz aliases (tokenId -> dead<name>), for badges on the directory.
   const [dfzAliases, setDfzAliases] = useState<Record<string, string>>({});
-  /// Normie persona names (tokenId -> trait-derived agent name like "Zori").
-  const [normieNames, setNormieNames] = useState<Record<string, string>>({});
+  /// Agent persona names (tokenId -> name like "Zori" / "Red Hammer").
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
   const [aliasName, setAliasName] = useState('');
   const [aliasMsg, setAliasMsg] = useState('');
   const [aliasBusy, setAliasBusy] = useState(false);
@@ -206,14 +206,12 @@ export default function PreRegisterPage() {
       const items = json.items ?? [];
       setEntries(items);
       void resolveEns(items.map((e) => e.wallet));
-      if (collection === 'normie') {
-        const ids = items.map((e) => e.handle.match(/\.(\d+)$/)?.[1]).filter(Boolean).join(',');
-        if (ids) {
-          fetch(`/api/normie-names?ids=${ids}`, { cache: 'no-store' })
-            .then((r) => r.json())
-            .then((j: { names?: Record<string, string> }) => j.names && setNormieNames(j.names))
-            .catch(() => { /* badges are decorative */ });
-        }
+      const ids = items.map((e) => e.handle.match(/\.(\d+)$/)?.[1]).filter(Boolean).join(',');
+      if (ids) {
+        fetch(`/api/agent-names?collection=${collection}&ids=${ids}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((j: { names?: Record<string, string> }) => j.names && setAgentNames(j.names))
+          .catch(() => { /* badges are decorative */ });
       }
     } catch {
       setEntries([]);
@@ -701,8 +699,8 @@ export default function PreRegisterPage() {
                         {entry.collection === 'deadfellaz' && dfzAliases[entry.handle.match(/\.(\d+)$/)?.[1] ?? ''] && (
                           <p className="text-[11px] font-bold text-[#8a3e1e]">aka {dfzAliases[entry.handle.match(/\.(\d+)$/)?.[1] ?? '']}@fax</p>
                         )}
-                        {entry.collection === 'normie' && normieNames[entry.handle.match(/\.(\d+)$/)?.[1] ?? ''] && (
-                          <p className="text-[11px] font-bold text-[#8a3e1e]">agent {normieNames[entry.handle.match(/\.(\d+)$/)?.[1] ?? '']}</p>
+                        {agentNames[entry.handle.match(/\.(\d+)$/)?.[1] ?? ''] && (
+                          <p className="text-[11px] font-bold text-[#8a3e1e]">agent {agentNames[entry.handle.match(/\.(\d+)$/)?.[1] ?? '']}</p>
                         )}
                         <p className="text-[11px] uppercase tracking-wider text-[#625e52]">{ensNames[entry.wallet.toLowerCase()] ?? `${entry.wallet.slice(0, 6)}…${entry.wallet.slice(-4)}`}</p>
                       </div>

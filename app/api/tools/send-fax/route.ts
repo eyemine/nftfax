@@ -29,7 +29,7 @@ import { ipAllowed } from '@/app/lib/faucet';
 import { renderFaxSheet } from '@/app/lib/fax-text';
 import { Resvg } from '@resvg/resvg-js';
 import { combineRasters, decodeRaster, glitchRaster } from '@/app/lib/xor-art';
-import { normieName } from '@/app/lib/normie-name';
+import { agentName } from '@/app/lib/agent-names';
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
 const WORKER_SECRET = process.env.WORKER_SECRET || '';
@@ -320,11 +320,12 @@ export async function POST(req: NextRequest) {
     sender = `agent-${label}@nftmail.box`;
   }
 
-  // Persona names for Normie senders/recipients — deterministic trait-derived
-  // agent names (same engine that names awakened agents), no manual aliasing.
+  // Persona names for senders/recipients — trait-derived for Normies,
+  // ERC-8217 registered names (HotChonks roster, holder-named agents) for
+  // chonk/dfz/pow. Decorative: a miss just shows the canonical handle.
   const [fromName, toName] = await Promise.all([
-    fromId?.collection === 'normie' ? normieName(fromId.tokenId) : null,
-    identity.collection === 'normie' ? normieName(identity.tokenId) : null,
+    fromId ? agentName(fromId.collection, fromId.tokenId) : null,
+    agentName(identity.collection, identity.tokenId),
   ]);
   const senderLabel = fromName ? `${fromName} (${sender})` : sender;
   const toLabel = toName ? `${toName} (${handle})` : handle;
