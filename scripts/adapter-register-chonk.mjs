@@ -20,6 +20,7 @@ const OWNER = '0xf251ca37a80200f7afeff398da0338f4c1f01249'; // ghostagent.eth
 const ERC721 = 0; // IERC8217.Standard.ERC721
 const ABI = parseAbi([
   'function register(uint8 standard, address boundAddress, uint256 tokenId, string agentURI) returns (uint256 agentId)',
+  'function setAgentURI(uint256 agentId, string newURI)',
   'function bindingOf(uint256 agentId) view returns (uint8 standard, address boundAddress, uint256 tokenId)',
   'function isController(uint256 agentId, address account) view returns (bool)',
   'function ownerOf(uint256 tokenId) view returns (address)',
@@ -31,7 +32,7 @@ const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const tokenId = BigInt(args.find((a) => /^\d+$/.test(a)) || '697');
 const agentURI = args.find((a) => a.startsWith('https://'))
-  || `https://ghostagent.ninja/api/agent-card?agent=chonk-${tokenId}`;
+  || `https://nftfax.app/agents/chonk-${tokenId}.json`; // rich HotChonks persona
 
 async function promptForKey() {
   if (process.env.PRIVATE_KEY) return process.env.PRIVATE_KEY;
@@ -45,6 +46,23 @@ const calldata = encodeFunctionData({ abi: ABI, functionName: 'register', args: 
 
 if (flag('--calldata')) {
   console.log(`to:   ${ADAPTER}\ndata: ${calldata}\nchain: Base (8453)`);
+  process.exit(0);
+}
+
+if (flag('--set-uri')) {
+  // Upgrade an existing registration's persona (e.g. 697's initial thin card).
+  const agentId = BigInt(args[args.indexOf('--set-uri') + 1]);
+  const key = await promptForKey();
+  const account = privateKeyToAccount(key.startsWith('0x') ? key : `0x${key}`);
+  if (account.address.toLowerCase() !== OWNER) {
+    console.error(`✗ key derives to ${account.address}, not ghostagent.eth — refusing to sign.`);
+    process.exit(1);
+  }
+  const wallet = createWalletClient({ account, chain: base, transport: http(RPC_URL) });
+  const hash = await wallet.writeContract({ address: ADAPTER, abi: ABI, functionName: 'setAgentURI', args: [agentId, agentURI] });
+  console.log(`sent: ${hash}`);
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  console.log(`agentURI updated for agentId #${agentId} in block ${receipt.blockNumber}`);
   process.exit(0);
 }
 
