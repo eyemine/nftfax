@@ -234,10 +234,24 @@ async function verifyXPayment(header: string): Promise<{ wallet: `0x${string}` }
   return { wallet: a.from.toLowerCase() as `0x${string}` };
 }
 
+// Per-wallet daily cap — the signature gate proves holdings, but a holder on
+// rotating IPs could still flood trays and the physical machine. In-memory,
+// same single-process caveat as `issued` above.
+const walletFaxes = new Map<string, { n: number; day: number }>();
+const WALLET_CAP = 25;
+function walletAllowed(wallet: string): boolean {
+  const day = Math.floor(Date.now() / 86_400_000);
+  const rec = walletFaxes.get(wallet);
+  if (!rec || rec.day !== day) { walletFaxes.set(wallet, { n: 1, day }); return true; }
+  if (rec.n >= WALLET_CAP) return false;
+  rec.n++;
+  return true;
+}
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'content-type',
+  'Access-Control-Allow-Headers': 'content-type, x-payment',
   'x-access-tier': 'nft-gated',
 };
 const fail = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status, headers: CORS });
@@ -319,6 +333,8 @@ export async function POST(req: NextRequest) {
   if (!held) held = await holderOf(wallet).catch(() => null);
   if (!held)
     return fail('Access requires holding a Chonks, Deadfellaz, Normies or POW NFT token', 403);
+  if (!walletAllowed(wallet))
+    return fail(`Rate limited: ${WALLET_CAP} faxes per wallet per day`, 429);
 
   // Document: caller-supplied image > (mode-composited artwork) > sender NFT
   // artwork > text sheet. NFT artwork needs a tokenId, which only `from`
