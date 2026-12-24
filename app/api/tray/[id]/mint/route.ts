@@ -12,6 +12,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { transferMintCredit } from '@/app/lib/fax-credits';
 import { verifyMintTx } from '@/app/lib/mint-verify';
 import { requireSessionWallet, sessionForwardHeaders } from '@/app/lib/wallet-session';
+import { findSubmittedTx } from '@/app/lib/tx-recovery';
+import { MINT_CONFIG } from '@/app/lib/contracts';
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
 const WORKER_SECRET = process.env.WORKER_SECRET || '';
@@ -43,6 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     baseTokenId?: string | number;
     ipfsCid?: string;
     arweaveUri?: string;
+    recover?: boolean;
   };
   const local = (body.local || '').toLowerCase().trim().replace(/@nftmail\.box$/, '');
   const wallet = (body.ownerWallet || '').trim();
@@ -81,7 +84,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (fax.encrypted || fax.channel === 'private') {
       return NextResponse.json({ error: 'Private (encrypted) faxes cannot be minted to the public chain.' }, { status: 400, headers: NO_STORE });
     }
-    if (!fax.forwarded && !body.baseTx) {
+    if (!fax.forwarded && !body.baseTx && !body.recover) {
       return NextResponse.json({
         error: 'Forward this fax before minting. The chain letter must be passed on to unlock the Base mint.',
         code: 'FORWARD_REQUIRED',
@@ -93,6 +96,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         code: 'ALREADY_MINTED',
       }, { status: 409, headers: NO_STORE });
     }
+    /// `recover: true` — the wallet deep-link killed the page before the mint
+    /// hash returned. The mint calldata embeds the trayId, so scanning the
+    /// payer's recent transactions to the mint contract finds exactly it.
+    if (!body.baseTx && body.recover) {
+      const candidates = [fax.forwardedTrayId, id].filter((t): t is string => !!t);
+      const found = await findSubmittedTx({ payer: wallet, to: MINT_CONFIG.contract, chainId: MINT_CONFIG.chain.id, inputContains: candidates });
+      if ('error' in found) {
+        return NextResponse.json({ error: found.error, code: 'TX_NOT_FOUND' }, { status: 404, headers: NO_STORE });
+      }
+      body.baseTx = found.txHash;
+    }
+
     // Only record what Base confirms: the receipt must be a successful
     // FaxMinted for this fax (the forwarded hop is what gets minted). 425 tells
     // the client to retry while the transaction is still unconfirmed.

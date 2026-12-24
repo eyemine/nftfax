@@ -81,13 +81,22 @@ interface RelaySuggestion {
 
 type TabKey = 'inbox' | 'sent' | 'saved' | 'minted';
 
-/// A revive whose payment step was started. Persisted in localStorage BEFORE
-/// the wallet prompt: mobile wallets deep-link out of the browser to confirm,
-/// and Chrome can kill the tab while it's away — the tip lands on Base but
-/// the code after eth_sendTransaction never runs, so the stamp is never
-/// posted. On the next visit the mount effect finishes it, by hash when the
-/// wallet returned one, or via server-side payment recovery when it didn't.
-interface PendingRevive { trayId: string; txHash?: string; at: number }
+/// An on-chain action whose wallet step was started but whose record POST may
+/// never have fired. Persisted in localStorage BEFORE the wallet prompt:
+/// mobile wallets deep-link out of the browser to confirm, and Chrome can
+/// kill the tab while it's away — the transaction lands on-chain but the code
+/// after eth_sendTransaction never runs, so the stamp is never posted. On the
+/// next visit the mount effect finishes it, by hash when the wallet returned
+/// one, or via server-side transaction recovery when it didn't.
+interface PendingAction {
+  kind: 'revive' | 'mint' | 'save';
+  /// API target — the RECEIVED fax id (matches act()'s targetId).
+  targetId: string;
+  txHash?: string;
+  /// Mint only: the Arweave backup pointer to record with the mint.
+  arweaveUri?: string;
+  at: number;
+}
 
 type Eip1193Provider = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown> };
 
@@ -253,16 +262,32 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
   const [overlayPlacement, setOverlayPlacement] = useState<OverlayPlacement>(DEFAULT_PLACEMENT);
   const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState<InboxFax | null>(null);
-  const [pendingRevive, setPendingRevive] = useState<PendingRevive | null>(null);
-  const [reviveHashIn, setReviveHashIn] = useState('');
-  const revivePendingKey = `nftfax-revive-pending:${wallet.toLowerCase()}`;
-  function savePendingRevive(p: PendingRevive | null) {
-    setPendingRevive(p);
+  const [pendingStamps, setPendingStamps] = useState<PendingAction[]>([]);
+  const [pendingHashIn, setPendingHashIn] = useState('');
+  const pendingKey = `nftfax-pending-stamps:${wallet.toLowerCase()}`;
+  function readPendingStamps(): PendingAction[] {
     try {
-      if (p) localStorage.setItem(revivePendingKey, JSON.stringify(p));
-      else localStorage.removeItem(revivePendingKey);
+      const raw = localStorage.getItem(pendingKey);
+      const list = raw ? JSON.parse(raw) as PendingAction[] : [];
+      return Array.isArray(list) ? list : [];
+    } catch { return []; }
+  }
+  function writePendingStamps(list: PendingAction[]) {
+    setPendingStamps(list);
+    try {
+      if (list.length) localStorage.setItem(pendingKey, JSON.stringify(list));
+      else localStorage.removeItem(pendingKey);
     } catch { /* storage unavailable */ }
   }
+  /// Insert or replace the pending record for this kind+target.
+  function upsertPending(a: PendingAction) {
+    writePendingStamps([...readPendingStamps().filter((p) => !(p.kind === a.kind && p.targetId === a.targetId)), a]);
+  }
+  function clearPending(kind: PendingAction['kind'], targetId: string) {
+    writePendingStamps(readPendingStamps().filter((p) => !(p.kind === kind && p.targetId === targetId)));
+  }
+  const pendingFor = (kind: PendingAction['kind'], targetId: string) =>
+    pendingStamps.find((p) => p.kind === kind && p.targetId === targetId);
   // The hop a mint would represent: on Sent it's the selected fax itself; on
   // the In-Tray it's the player's forward of the selected fax, one link deeper.
   const hopTier = selected
@@ -341,18 +366,23 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
 
   useEffect(() => { void load(); }, [load]);
 
-  /// Resume a revive interrupted mid-payment (see PendingRevive). Stale
-  /// records older than a day are dropped — the recovery window is 24h.
+  /// Resume on-chain actions interrupted mid-payment (see PendingAction).
+  /// Migrates the revive-only key this store grew from. Stale records older
+  /// than a day are dropped — the recovery window is 24h.
   useEffect(() => {
-    let p: PendingRevive | null = null;
     try {
-      const raw = localStorage.getItem(revivePendingKey);
-      if (raw) p = JSON.parse(raw) as PendingRevive;
+      const legacy = localStorage.getItem(`nftfax-revive-pending:${wallet.toLowerCase()}`);
+      if (legacy) {
+        const p = JSON.parse(legacy) as { trayId?: string; txHash?: string; at?: number };
+        if (p?.trayId) upsertPending({ kind: 'revive', targetId: p.trayId, txHash: p.txHash, at: p.at || Date.now() });
+        localStorage.removeItem(`nftfax-revive-pending:${wallet.toLowerCase()}`);
+      }
     } catch { /* storage unavailable */ }
-    if (!p?.trayId) return;
-    if (Date.now() - (p.at || 0) > 24 * 60 * 60 * 1000) { savePendingRevive(null); return; }
-    setPendingRevive(p);
-    void finishRevive(p);
+    const list = readPendingStamps();
+    const fresh = list.filter((p) => Date.now() - (p.at || 0) <= 24 * 60 * 60 * 1000);
+    if (fresh.length !== list.length) writePendingStamps(fresh);
+    setPendingStamps(fresh);
+    for (const p of fresh) void finishPending(p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallet]);
 
@@ -556,6 +586,15 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
       return;
     }
     const pendingKey = `${kind}:${targetId}`;
+    /// A persisted stamp means a transaction for this action already left the
+    /// wallet (possibly in a tab that died mid-confirm) — finish recording it
+    /// instead of broadcasting and paying again.
+    const stamp = pendingFor(kind, targetId);
+    if (stamp) {
+      setBusyId(fax.id);
+      try { await finishPending(stamp); } finally { setBusyId(''); }
+      return;
+    }
     const existing = pendingActions.current.get(pendingKey);
     if (existing) {
       setBusyId(fax.id);
@@ -577,10 +616,10 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
     // step makes the stall point visible in the console.
     const stage = (label: string) => console.log(`[fax][${kind}] ${label}`);
     stage(`start target=${targetId} tab=${activeTab}`);
+    let txHash: string | null = null;
     try {
       const cfg = kind === 'mint' ? MINT_CONFIG : SAVE_CONFIG;
       const placeholder = isPlaceholderAddress(cfg.contract);
-      let txHash: string | null = null;
       /// `ar://<txId>` of the Arweave metadata backup, recorded with the mint so
       /// the token can be repointed at Arweave if IPFS ever becomes unavailable.
       let arweaveUri: string | undefined;
@@ -658,12 +697,16 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
         const tx = await buildMintTx({ local: cleanLocal, connectedWallet: wallet, trayId: mintTrayId, rootTrayId: fax.rootTrayId, tokenURI });
         if (tx.error) throw new Error(tx.error);
         stage(`tx built to=${tx.to} value=${tx.value} data=${tx.data.slice(0, 10)}…`);
+        // Persist BEFORE the wallet prompt — the mobile wallet deep-link can
+        // kill this tab after broadcast, before the record POST runs.
+        upsertPending({ kind: 'mint', targetId, arweaveUri, at: Date.now() });
         setNotice('Confirm in your wallet…');
         const sent = await sendMintTx(provider, wallet, tx);
         if (sent.error) throw new Error(sent.error);
         if (!sent.txHash) throw new Error('Wallet did not return a transaction hash.');
         stage(`tx sent ${sent.txHash}`);
         txHash = sent.txHash;
+        upsertPending({ kind: 'mint', targetId, txHash, arweaveUri, at: Date.now() });
       } else if (kind === 'mint' && !provider && !placeholder) {
         throw new Error('No wallet available. Connect an EVM wallet (MetaMask) to mint to Base.');
       }
@@ -699,12 +742,14 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
 
           // Fallback: wallet-signed on-chain Gnosis save via FaxTray contract.
           if (!provider || placeholder) throw new Error(gaslessErr.error || 'Gasless save unavailable and wallet not connected.');
+          upsertPending({ kind: 'save', targetId, at: Date.now() });
           await switchToChain(provider, cfg.chain);
           const saveData = encodeSaveFax(wallet, targetId, tokenURI);
           const sent = await sendMintTx(provider, wallet, { to: cfg.contract, data: saveData, value: '0x0', chainId: cfg.chain.hexId, rpcUrl: cfg.chain.rpcUrl });
           if (sent.error) throw new Error(sent.error);
           if (!sent.txHash) throw new Error('Wallet did not return a transaction hash.');
           txHash = sent.txHash;
+          upsertPending({ kind: 'save', targetId, txHash, at: Date.now() });
         }
       }
 
@@ -751,8 +796,12 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
       } else {
         setNotice(kind === 'mint' ? 'Minted to Base — collectible recorded.' : 'Saved to Gnosis — permanence anchored.');
       }
+      clearPending(kind, targetId);
       await load();
     } catch (cause: unknown) {
+      // No broadcast → the pending record was written pre-prompt but nothing
+      // left the wallet; drop it so a rejected prompt doesn't nag on reload.
+      if (!txHash) clearPending(kind, targetId);
       // Always log the raw cause: setNotice only shows `message`, so anything
       // without one (or a non-Error throw) previously vanished without trace.
       console.error(`[fax][${kind}] FAILED`, cause);
@@ -793,30 +842,66 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
     return { elapsed, jamMs, isDead, jammed: isDead || elapsed > jamMs };
   }
 
-  /// Posts the revive proof to the server: the stored hash when we have one,
-  /// `recover` otherwise — the server finds the payment among the payer's
-  /// recent transactions and verifies it the same way. Terminal failures
-  /// clear the pending record; transient ones (tx still mining, session not
-  /// yet issued) keep it so the next visit retries.
-  async function finishRevive(p: PendingRevive) {
+  /// Posts the proof of an on-chain action so the server can stamp the fax:
+  /// the stored hash when we have one, `recover` otherwise — the server finds
+  /// the transaction among the payer's recent history (mint/save calldata
+  /// carries the trayId; the revive tip is pinned by payee + amount).
+  /// Terminal failures clear the record; transient ones keep it for the
+  /// next visit.
+  async function finishPending(p: PendingAction) {
     try {
       await ensureWalletSession(wallet, getEthereumProvider);
-      const res = await fetch(`/api/tray/${p.trayId}/revive`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...sessionHeaders(wallet) },
-        body: JSON.stringify({ txHash: p.txHash, recover: !p.txHash, ownerWallet: wallet }),
-      });
-      const data = await res.json() as { ok?: boolean; error?: string };
-      if (res.ok && data.ok) {
-        savePendingRevive(null);
-        setNotice('LINE UNJAMMED — fresh 72h window. Forward it to keep the chain alive.');
+      let res: Response | undefined;
+      let data: { ok?: boolean; error?: string; code?: string } = {};
+      if (p.kind === 'revive') {
+        res = await fetch(`/api/tray/${p.targetId}/revive`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...sessionHeaders(wallet) },
+          body: JSON.stringify({ txHash: p.txHash, recover: !p.txHash, ownerWallet: wallet }),
+        });
+        data = await res.json().catch(() => ({})) as typeof data;
+      } else {
+        const cfg = p.kind === 'mint' ? MINT_CONFIG : SAVE_CONFIG;
+        const body = JSON.stringify({
+          local: cleanLocal,
+          domain: effectiveDomain,
+          ownerWallet: wallet,
+          chainId: cfg.chain.id,
+          contract: cfg.contract,
+          recover: !p.txHash,
+          ...(p.kind === 'mint' ? { baseTx: p.txHash, arweaveUri: p.arweaveUri } : { gnosisTx: p.txHash }),
+        });
+        // Mint verification answers 425 while the tx is unconfirmed — poll a
+        // while before declaring failure (mirrors the live-mint loop in act()).
+        for (let attempt = 0; attempt < 12; attempt++) {
+          if (attempt > 0) {
+            setNotice('Waiting for the transaction to confirm…');
+            await new Promise((r) => setTimeout(r, 5000));
+          }
+          res = await fetch(`/api/tray/${p.targetId}/${p.kind}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...sessionHeaders(wallet) },
+            body,
+          });
+          if (res.status !== 425 && res.status < 500) break;
+        }
+        data = await res?.json().catch(() => ({})) as typeof data;
+      }
+      const ok = p.kind === 'revive' ? !!(res?.ok && data.ok) : !!res?.ok;
+      if (ok) {
+        clearPending(p.kind, p.targetId);
+        setNotice(p.kind === 'revive'
+          ? 'LINE UNJAMMED — fresh 72h window. Forward it to keep the chain alive.'
+          : p.kind === 'mint' ? 'Minted to Base — collectible recorded.' : 'Saved to Gnosis — permanence anchored.');
         await load();
         return;
       }
-      if (!/not found yet|few seconds|sign in|session/i.test(data.error || '')) savePendingRevive(null);
-      setNotice(data.error || 'Revive could not be confirmed on Base.');
+      const retryable = res?.status === 425
+        || /not found yet|few seconds|sign in|session|unconfirmed|matching transaction/i.test(data.error || '');
+      if (!retryable) clearPending(p.kind, p.targetId);
+      setNotice(data.error || 'Could not record the confirmed transaction.');
     } catch (cause: unknown) {
-      setNotice(cause instanceof Error ? cause.message : 'Revive confirmation failed — it will retry on your next visit.');
+      setNotice(cause instanceof Error ? cause.message : 'Confirmation failed — it will retry on your next visit.');
     }
   }
 
@@ -828,8 +913,9 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
     setNotice('');
     let broadcast = false;
     try {
-      if (pendingRevive?.trayId === fax.id) {
-        await finishRevive(pendingRevive);
+      const existing = pendingFor('revive', fax.id);
+      if (existing) {
+        await finishPending(existing);
         return;
       }
       await ensureWalletSession(wallet, getEthereumProvider);
@@ -854,7 +940,7 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
       if (!provider) throw new Error('No wallet provider — connect a wallet that can send on Base.');
 
       // Persist BEFORE the wallet prompt — the deep-link can kill this tab.
-      savePendingRevive({ trayId: fax.id, at: Date.now() });
+      upsertPending({ kind: 'revive', targetId: fax.id, at: Date.now() });
       setNotice('Switching to Base…');
       await switchToChain(provider, MINT_CONFIG.chain);
       setNotice('Confirm the 0.002 ETH revive tip — it pays the wallet that sent this fax.');
@@ -865,14 +951,14 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
       if (typeof txHash !== 'string') throw new Error('Wallet did not return a transaction hash.');
       broadcast = true;
 
-      const paid: PendingRevive = { trayId: fax.id, txHash, at: Date.now() };
-      savePendingRevive(paid);
+      const paid: PendingAction = { kind: 'revive', targetId: fax.id, txHash, at: Date.now() };
+      upsertPending(paid);
       setNotice('Revive tip sent — confirming on Base…');
-      await finishRevive(paid);
+      await finishPending(paid);
     } catch (cause: unknown) {
       // A rejected wallet prompt must not leave a pending record pretending
       // a payment went out — only keep it when a transaction was broadcast.
-      if (!broadcast) savePendingRevive(null);
+      if (!broadcast) clearPending('revive', fax.id);
       setNotice(cause instanceof Error ? cause.message : 'Revive failed');
     } finally {
       setBusyId('');
@@ -1091,7 +1177,7 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                 {activeTab === 'inbox' && !permanent && jammed && !fax.encrypted && (fax.chainDepth || 1) <= 5 && (
                   <span className="flex items-center gap-3">
                     <button onClick={(e) => { e.stopPropagation(); void reviveFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#26417d] underline hover:text-[#3d6fd6] disabled:opacity-50">
-                      {busyId === fax.id ? 'Reviving…' : pendingRevive?.trayId === fax.id ? 'Finish revive' : 'Revive · 0.002 ETH'}
+                      {busyId === fax.id ? 'Reviving…' : pendingFor('revive', fax.id) ? 'Finish revive' : 'Revive · 0.002 ETH'}
                     </button>
                     <button onClick={(e) => { e.stopPropagation(); void deleteFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#a94228] underline hover:text-[#c0392b] disabled:opacity-50">
                       {busyId === fax.id ? 'Deleting…' : 'Delete'}
@@ -1244,17 +1330,17 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                   <div className="mb-5 border-2 border-[#b85a2f] bg-[#f5dcc8] p-4">
                     <p className="mb-2 text-[12px] font-bold uppercase tracking-[.14em] text-[#8a3e1e]">⚡ Line jammed</p>
                     <p className="mb-3 text-[12px] text-[#4a4638]">This link expired before it was forwarded. Tip {selected.from} 0.002 ETH on Base to defib it — a fresh 72-hour window, then forward to keep the chain alive.</p>
-                    {pendingRevive?.trayId === selected.id && !pendingRevive.txHash && (
+                    {(() => { const p = pendingFor('revive', selected.id); return p && !p.txHash; })() && (
                       <div className="mb-3 border border-[#8a3e1e] bg-[#efe0cc] p-2">
                         <p className="mb-2 text-[11px] uppercase tracking-wide text-[#8a3e1e]">Payment in flight — if the tip already left your wallet, paste its transaction hash to finish:</p>
                         <div className="flex gap-2">
-                          <input value={reviveHashIn} onChange={(e) => setReviveHashIn(e.target.value)} placeholder="0x…" className="min-w-0 flex-1 border border-[#8a3e1e] bg-[#f8f1e4] px-2 py-1.5 font-mono text-[11px] text-[#25251f]" />
-                          <button onClick={() => { const h = reviveHashIn.trim(); if (/^0x[0-9a-fA-F]{64}$/.test(h)) void finishRevive({ ...pendingRevive, txHash: h }); else setReviveHashIn(''); }} disabled={busyId === selected.id} className="border border-[#983b21] bg-[#e65b2f] px-3 text-[11px] font-black uppercase text-white disabled:opacity-50">Finish</button>
+                          <input value={pendingHashIn} onChange={(e) => setPendingHashIn(e.target.value)} placeholder="0x…" className="min-w-0 flex-1 border border-[#8a3e1e] bg-[#f8f1e4] px-2 py-1.5 font-mono text-[11px] text-[#25251f]" />
+                          <button onClick={() => { const h = pendingHashIn.trim(); const p = pendingFor('revive', selected.id); if (p && /^0x[0-9a-fA-F]{64}$/.test(h)) void finishPending({ ...p, txHash: h }); else setPendingHashIn(''); }} disabled={busyId === selected.id} className="border border-[#983b21] bg-[#e65b2f] px-3 text-[11px] font-black uppercase text-white disabled:opacity-50">Finish</button>
                         </div>
                       </div>
                     )}
                     <button onClick={() => void reviveFax(selected)} disabled={busyId === selected.id} className="key-shadow w-full border border-[#983b21] bg-[#e65b2f] px-3 py-3 text-[12px] font-black uppercase text-white disabled:opacity-50">
-                      {busyId === selected.id ? 'Reviving…' : pendingRevive?.trayId === selected.id ? 'Finish revive' : 'Revive · 0.002 ETH'}
+                      {busyId === selected.id ? 'Reviving…' : pendingFor('revive', selected.id) ? 'Finish revive' : 'Revive · 0.002 ETH'}
                     </button>
                   </div>
                 )}
@@ -1381,10 +1467,10 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                     <Send size={12} className="-scale-x-100" /> Reply
                   </button>
                   <button onClick={() => void act(selected, 'mint')} title={MINT_PAUSED ? `Minting resumes ${MINT_RESUME_AT}` : hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || MINT_PAUSED || busyId === selected.id || selected.encrypted || !selected.forwarded || !!selected.mintedBase || (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase))} className="key-shadow flex items-center justify-center gap-1 border border-[#3d6fd6] bg-[#d3ddf2] px-2 py-3 text-[11px] font-bold uppercase text-[#26417d] disabled:cursor-not-allowed disabled:opacity-40">
-                    <Coins size={12} /> {MINT_PAUSED ? 'Paused' : 'Mint'}
+                    <Coins size={12} /> {MINT_PAUSED ? 'Paused' : pendingFor('mint', selected.id) ? 'Finish mint' : 'Mint'}
                   </button>
                   <button onClick={() => void act(selected, 'save')} disabled={busyId === selected.id || !!selected.savedGnosis || !selected.forwarded} className="key-shadow flex items-center justify-center gap-1 border border-[#c08a2f] bg-[#f0e4cd] px-2 py-3 text-[11px] font-bold uppercase text-[#7a5a15] disabled:cursor-not-allowed disabled:opacity-40">
-                    <Archive size={12} /> Save
+                    <Archive size={12} /> {pendingFor('save', selected.id) ? 'Finish save' : 'Save'}
                   </button>
                 </div>
                 )}

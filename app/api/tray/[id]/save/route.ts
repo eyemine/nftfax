@@ -12,6 +12,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { gaslessAvailable, gaslessSaveFax } from '@/app/lib/gasless-save';
 import type { Hex } from 'viem';
 import { requireSessionWallet, sessionForwardHeaders } from '@/app/lib/wallet-session';
+import { findSubmittedTx } from '@/app/lib/tx-recovery';
+import { SAVE_CONFIG } from '@/app/lib/contracts';
 
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
 const WORKER_SECRET = process.env.WORKER_SECRET || '';
@@ -40,6 +42,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     ownerWallet?: string;
     gnosisTx?: string;
     gnosisTokenId?: string | number;
+    recover?: boolean;
     gasless?: boolean;
     tokenURI?: string;
   };
@@ -88,6 +91,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     let gnosisTx = body.gnosisTx || null;
+    /// `recover: true` — a wallet-signed save whose hash never made it back to
+    /// the page (mobile deep-link can kill the tab after broadcast). The save
+    /// calldata embeds this trayId, so the payer's recent txs to the archive
+    /// contract pin the match exactly.
+    if (!gnosisTx && body.recover) {
+      const found = await findSubmittedTx({ payer: wallet, to: SAVE_CONFIG.contract, chainId: SAVE_CONFIG.chain.id, inputContains: id });
+      if ('error' in found) {
+        return NextResponse.json({ error: found.error, code: 'TX_NOT_FOUND' }, { status: 404, headers: NO_STORE });
+      }
+      gnosisTx = found.txHash;
+    }
     if (body.gasless && gaslessAvailable()) {
       if (!body.tokenURI) {
         return NextResponse.json({ error: 'Missing tokenURI for gasless save.' }, { status: 400, headers: NO_STORE });

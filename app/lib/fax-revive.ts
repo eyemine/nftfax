@@ -13,6 +13,7 @@
 import { createPublicClient, http } from 'viem';
 import { base } from 'viem/chains';
 import { parseFaxHandle, resolveFaxHandleOwner } from './fax-ownership';
+import { findSubmittedTx } from './tx-recovery';
 
 export const REVIVE_PRICE_WEI = BigInt('2000000000000000'); // 0.002 ETH — same as the mint fee
 export const REVIVE_WINDOW_MS = 72 * 60 * 60 * 1000;
@@ -21,7 +22,6 @@ const TREASURY = '0xf251Ca37a80200f7AfefF398DA0338f4C1f01249' as const; // ghost
 const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box';
 const WORKER_SECRET = process.env.WORKER_SECRET || '';
 const WEBHOOK_SECRET = process.env.NFTMAIL_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET || '';
-const ETHERSCAN_API_KEY = process.env.ETHERSCAN_API_KEY || '';
 
 const baseClient = createPublicClient({ chain: base, transport: http('https://mainnet.base.org') });
 
@@ -123,32 +123,11 @@ export async function verifyReviveTx(
 /// Hash-lost recovery. Mobile wallets deep-link out of the browser to confirm
 /// the tip, and Chrome can kill the tab meanwhile — the payment lands on Base
 /// but the hash never reaches the page. Finds the newest unused payer→payee
-/// transfer at/above the tip in the payer's last 25 transactions via
-/// Etherscan's multichain API, then verifyReviveTx re-checks it on-chain.
+/// transfer at/above the tip in the payer's recent transactions, then
+/// verifyReviveTx re-checks it on-chain.
 export async function findRevivePayment(
   payer: string,
   payee: `0x${string}`,
 ): Promise<{ txHash: `0x${string}` } | { error: string }> {
-  if (!ETHERSCAN_API_KEY)
-    return { error: 'Payment lookup is not configured — paste the transaction hash from your wallet.' };
-  const url = `https://api.etherscan.io/v2/api?chainid=8453&module=account&action=txlist`
-    + `&address=${payer}&startblock=0&endblock=99999999&page=1&offset=25&sort=desc&apikey=${ETHERSCAN_API_KEY}`;
-  const json = await fetch(url, { cache: 'no-store' })
-    .then((r) => r.json())
-    .catch(() => null) as {
-      status?: string;
-      result?: Array<{ hash: string; to: string; value: string; isError: string; timeStamp: string }> | string;
-    } | null;
-  if (!json || !Array.isArray(json.result))
-    return { error: 'Could not look up recent payments — paste the transaction hash from your wallet.' };
-  const cutoff = Math.floor((Date.now() - 24 * 60 * 60 * 1000) / 1000);
-  for (const tx of json.result) {
-    if (tx.isError !== '0') continue;
-    if ((tx.to || '').toLowerCase() !== payee.toLowerCase()) continue;
-    try { if (BigInt(tx.value) < REVIVE_PRICE_WEI) continue; } catch { continue; }
-    if (Number(tx.timeStamp) < cutoff) continue;
-    if (await reviveTxUsed(tx.hash)) continue;
-    return { txHash: tx.hash as `0x${string}` };
-  }
-  return { error: 'No qualifying revive payment found in your recent transactions — paste the transaction hash.' };
+  return findSubmittedTx({ payer, to: payee, chainId: 8453, minValueWei: REVIVE_PRICE_WEI, used: reviveTxUsed });
 }
