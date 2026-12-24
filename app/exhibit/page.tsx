@@ -35,6 +35,8 @@
 ///   cam=local          this device's own camera (only useful if the printer is beside it)
 ///   cam=0 / omitted    no printer cam
 ///   pip=br|bl|tr|tl    printer-cam corner (default br)
+///   camshow=1          camera PIP open from page load (default: minimised —
+///                      it still pops for prints; explicit ?cam= also opens it)
 ///   test=1             fire a print event for the latest mint on load
 ///   kiosk=<id>         with key=: send a health heartbeat every 60 s as this
 ///                      kiosk (battery, charging, Wi-Fi, screen — from Fully
@@ -121,6 +123,10 @@ interface Options {
   /// Optional second camera (`?cam2=`); the operator swaps with the 1 / 2 buttons.
   cam2: CamSource;
   pip: 'br' | 'bl' | 'tr' | 'tl';
+  /// Show the camera PIP from page load. Default is minimised — it still pops
+  /// for prints and can be opened with the CCTV button or the C key. `camshow=1`
+  /// or an explicit `?cam=`/`?cam2=` in the URL pins it open for a venue.
+  camShow: boolean;
   test: boolean;
   /// Automatic print on every new mint. Off by default: the venue operator
   /// drives the machine with the PRINT button; unattended prints were firing
@@ -142,7 +148,7 @@ const THERMAL_SEC = 36.5;
 /// Printer sound for the cover-note slip, before the fax itself.
 const COVER_SLIP_SEC = 6;
 const CAM_AUTO_HIDE_MS = 5 * 60_000;
-const DEFAULTS: Options = { middleware: '', queueKey: '', pollMs: 8000, cam: { kind: 'off' }, cam2: { kind: 'off' }, pip: 'br', test: false, auto: false, facing: 'environment', kiosk: '' };
+const DEFAULTS: Options = { middleware: '', queueKey: '', pollMs: 8000, cam: { kind: 'off' }, cam2: { kind: 'off' }, pip: 'br', camShow: false, test: false, auto: false, facing: 'environment', kiosk: '' };
 
 function short(addr: string): string { return `${addr.slice(0, 6)}…${addr.slice(-4)}`; }
 /// chainDepth is the fax's POSITION in the chain (the origin send is 1). Hops
@@ -185,6 +191,9 @@ function readOptions(): Options {
     cam: parseCam(p.get('cam') ?? 'whep:https://nftfax.app/cam/printer/whep'),
     cam2: parseCam(p.get('cam2') ?? 'whep:https://nftfax.app/cam/wide/whep'),
     pip: pip === 'bl' || pip === 'tr' || pip === 'tl' ? pip : 'br',
+    // PIP starts minimised unless a camera is explicitly configured in the URL
+    // or `camshow=1` asks for it — prints still pop it open regardless.
+    camShow: p.get('camshow') === '1' || p.has('cam') || p.has('cam2'),
     test: p.get('test') === '1',
     auto: p.get('auto') === '1',
     facing: p.get('facing') === 'user' ? 'user' : 'environment',
@@ -570,7 +579,7 @@ export default function ExhibitPage() {
   useEffect(() => {
     const o = readOptions();
     setOpts(o);
-    setCamOn(o.cam.kind !== 'off');
+    setCamOn(o.camShow && o.cam.kind !== 'off');
     setCanFullscreen(typeof document.documentElement.requestFullscreen === 'function');
     const syncFs = () => setIsFullscreen(!!document.fullscreenElement);
     syncFs();

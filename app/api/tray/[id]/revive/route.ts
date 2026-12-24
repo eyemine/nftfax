@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireSessionWallet } from '@/app/lib/wallet-session';
 import {
   REVIVE_PRICE_WEI,
+  findRevivePayment,
   getRevived,
   markRevived,
   markReviveTx,
@@ -81,14 +82,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const body = await req.json().catch(() => null) as { txHash?: string; ownerWallet?: string } | null;
+  const body = await req.json().catch(() => null) as { txHash?: string; recover?: boolean; ownerWallet?: string } | null;
   const session = requireSessionWallet(req, body?.ownerWallet);
   if ('error' in session) {
     return NextResponse.json({ error: session.error }, { status: session.status });
   }
   const payer = session.wallet;
-  const txHash = body?.txHash;
-  if (typeof txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+  let txHash = body?.txHash;
+  if (txHash !== undefined && (typeof txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(txHash))) {
     return NextResponse.json({ error: 'txHash: a Base transaction hash is required' }, { status: 400 });
   }
 
@@ -98,10 +99,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (blocked) return NextResponse.json({ error: blocked }, { status: 409 });
 
   const payee = await revivePayee(doc.from || '');
+
+  /// `recover: true` when the caller paid but lost the hash — the wallet
+  /// deep-link can destroy the page before eth_sendTransaction resolves.
+  if (!txHash) {
+    if (!body?.recover) {
+      return NextResponse.json({ error: 'txHash: a Base transaction hash is required' }, { status: 400 });
+    }
+    const found = await findRevivePayment(payer, payee);
+    if ('error' in found) return NextResponse.json({ error: found.error }, { status: 404 });
+    txHash = found.txHash;
+  }
+
   const verdict = await verifyReviveTx(txHash as `0x${string}`, payer, payee);
   if ('error' in verdict) return NextResponse.json({ error: verdict.error }, { status: 402 });
 
   const revivedAt = await markRevived(id, payer);
   await markReviveTx(txHash, id, payer);
-  return NextResponse.json({ ok: true, revivedAt, payee, windowMs: 72 * 60 * 60 * 1000 });
+  return NextResponse.json({ ok: true, revivedAt, payee, txHash, windowMs: 72 * 60 * 60 * 1000 });
 }

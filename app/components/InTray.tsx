@@ -81,6 +81,14 @@ interface RelaySuggestion {
 
 type TabKey = 'inbox' | 'sent' | 'saved' | 'minted';
 
+/// A revive whose payment step was started. Persisted in localStorage BEFORE
+/// the wallet prompt: mobile wallets deep-link out of the browser to confirm,
+/// and Chrome can kill the tab while it's away — the tip lands on Base but
+/// the code after eth_sendTransaction never runs, so the stamp is never
+/// posted. On the next visit the mount effect finishes it, by hash when the
+/// wallet returned one, or via server-side payment recovery when it didn't.
+interface PendingRevive { trayId: string; txHash?: string; at: number }
+
 type Eip1193Provider = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown> };
 
 interface InTrayProps {
@@ -245,6 +253,16 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
   const [overlayPlacement, setOverlayPlacement] = useState<OverlayPlacement>(DEFAULT_PLACEMENT);
   const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState<InboxFax | null>(null);
+  const [pendingRevive, setPendingRevive] = useState<PendingRevive | null>(null);
+  const [reviveHashIn, setReviveHashIn] = useState('');
+  const revivePendingKey = `nftfax-revive-pending:${wallet.toLowerCase()}`;
+  function savePendingRevive(p: PendingRevive | null) {
+    setPendingRevive(p);
+    try {
+      if (p) localStorage.setItem(revivePendingKey, JSON.stringify(p));
+      else localStorage.removeItem(revivePendingKey);
+    } catch { /* storage unavailable */ }
+  }
   // The hop a mint would represent: on Sent it's the selected fax itself; on
   // the In-Tray it's the player's forward of the selected fax, one link deeper.
   const hopTier = selected
@@ -322,6 +340,21 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
   }, [cleanLocal, wallet, effectiveDomain]);
 
   useEffect(() => { void load(); }, [load]);
+
+  /// Resume a revive interrupted mid-payment (see PendingRevive). Stale
+  /// records older than a day are dropped — the recovery window is 24h.
+  useEffect(() => {
+    let p: PendingRevive | null = null;
+    try {
+      const raw = localStorage.getItem(revivePendingKey);
+      if (raw) p = JSON.parse(raw) as PendingRevive;
+    } catch { /* storage unavailable */ }
+    if (!p?.trayId) return;
+    if (Date.now() - (p.at || 0) > 24 * 60 * 60 * 1000) { savePendingRevive(null); return; }
+    setPendingRevive(p);
+    void finishRevive(p);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallet]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -760,12 +793,45 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
     return { elapsed, jamMs, isDead, jammed: isDead || elapsed > jamMs };
   }
 
-  /// Pays the dying fax's sender a 0.002 ETH tip on Base, then posts the hash
-  /// so /api/tray/[id]/revive can stamp the fax and restart the decay clock.
+  /// Posts the revive proof to the server: the stored hash when we have one,
+  /// `recover` otherwise — the server finds the payment among the payer's
+  /// recent transactions and verifies it the same way. Terminal failures
+  /// clear the pending record; transient ones (tx still mining, session not
+  /// yet issued) keep it so the next visit retries.
+  async function finishRevive(p: PendingRevive) {
+    try {
+      await ensureWalletSession(wallet, getEthereumProvider);
+      const res = await fetch(`/api/tray/${p.trayId}/revive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...sessionHeaders(wallet) },
+        body: JSON.stringify({ txHash: p.txHash, recover: !p.txHash, ownerWallet: wallet }),
+      });
+      const data = await res.json() as { ok?: boolean; error?: string };
+      if (res.ok && data.ok) {
+        savePendingRevive(null);
+        setNotice('LINE UNJAMMED — fresh 72h window. Forward it to keep the chain alive.');
+        await load();
+        return;
+      }
+      if (!/not found yet|few seconds|sign in|session/i.test(data.error || '')) savePendingRevive(null);
+      setNotice(data.error || 'Revive could not be confirmed on Base.');
+    } catch (cause: unknown) {
+      setNotice(cause instanceof Error ? cause.message : 'Revive confirmation failed — it will retry on your next visit.');
+    }
+  }
+
+  /// Pays the dying fax's sender a 0.002 ETH tip on Base, then stamps the
+  /// revive. A pending record for this fax means a payment already left the
+  /// wallet — finish that one instead of paying again.
   async function reviveFax(fax: InboxFax) {
     setBusyId(fax.id);
     setNotice('');
+    let broadcast = false;
     try {
+      if (pendingRevive?.trayId === fax.id) {
+        await finishRevive(pendingRevive);
+        return;
+      }
       await ensureWalletSession(wallet, getEthereumProvider);
       const info = await fetch(`/api/tray/${fax.id}/revive`, { cache: 'no-store' })
         .then((r) => r.json()) as { payee?: string; amountWei?: string; error?: string; blockedReason?: string };
@@ -787,6 +853,8 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
       }
       if (!provider) throw new Error('No wallet provider — connect a wallet that can send on Base.');
 
+      // Persist BEFORE the wallet prompt — the deep-link can kill this tab.
+      savePendingRevive({ trayId: fax.id, at: Date.now() });
       setNotice('Switching to Base…');
       await switchToChain(provider, MINT_CONFIG.chain);
       setNotice('Confirm the 0.002 ETH revive tip — it pays the wallet that sent this fax.');
@@ -795,18 +863,16 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
         params: [{ from: wallet, to: info.payee, value: info.amountWei }],
       });
       if (typeof txHash !== 'string') throw new Error('Wallet did not return a transaction hash.');
+      broadcast = true;
 
+      const paid: PendingRevive = { trayId: fax.id, txHash, at: Date.now() };
+      savePendingRevive(paid);
       setNotice('Revive tip sent — confirming on Base…');
-      const res = await fetch(`/api/tray/${fax.id}/revive`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...sessionHeaders(wallet) },
-        body: JSON.stringify({ txHash, ownerWallet: wallet }),
-      });
-      const data = await res.json() as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Revive could not be confirmed on Base.');
-      setNotice('LINE UNJAMMED — fresh 72h window. Forward it to keep the chain alive.');
-      await load();
+      await finishRevive(paid);
     } catch (cause: unknown) {
+      // A rejected wallet prompt must not leave a pending record pretending
+      // a payment went out — only keep it when a transaction was broadcast.
+      if (!broadcast) savePendingRevive(null);
       setNotice(cause instanceof Error ? cause.message : 'Revive failed');
     } finally {
       setBusyId('');
@@ -1025,7 +1091,7 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                 {activeTab === 'inbox' && !permanent && jammed && !fax.encrypted && (fax.chainDepth || 1) <= 5 && (
                   <span className="flex items-center gap-3">
                     <button onClick={(e) => { e.stopPropagation(); void reviveFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#26417d] underline hover:text-[#3d6fd6] disabled:opacity-50">
-                      {busyId === fax.id ? 'Reviving…' : 'Revive · 0.002 ETH'}
+                      {busyId === fax.id ? 'Reviving…' : pendingRevive?.trayId === fax.id ? 'Finish revive' : 'Revive · 0.002 ETH'}
                     </button>
                     <button onClick={(e) => { e.stopPropagation(); void deleteFax(fax); }} disabled={busyId === fax.id} className="text-[11px] font-bold uppercase text-[#a94228] underline hover:text-[#c0392b] disabled:opacity-50">
                       {busyId === fax.id ? 'Deleting…' : 'Delete'}
@@ -1178,8 +1244,17 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                   <div className="mb-5 border-2 border-[#b85a2f] bg-[#f5dcc8] p-4">
                     <p className="mb-2 text-[12px] font-bold uppercase tracking-[.14em] text-[#8a3e1e]">⚡ Line jammed</p>
                     <p className="mb-3 text-[12px] text-[#4a4638]">This link expired before it was forwarded. Tip {selected.from} 0.002 ETH on Base to defib it — a fresh 72-hour window, then forward to keep the chain alive.</p>
+                    {pendingRevive?.trayId === selected.id && !pendingRevive.txHash && (
+                      <div className="mb-3 border border-[#8a3e1e] bg-[#efe0cc] p-2">
+                        <p className="mb-2 text-[11px] uppercase tracking-wide text-[#8a3e1e]">Payment in flight — if the tip already left your wallet, paste its transaction hash to finish:</p>
+                        <div className="flex gap-2">
+                          <input value={reviveHashIn} onChange={(e) => setReviveHashIn(e.target.value)} placeholder="0x…" className="min-w-0 flex-1 border border-[#8a3e1e] bg-[#f8f1e4] px-2 py-1.5 font-mono text-[11px] text-[#25251f]" />
+                          <button onClick={() => { const h = reviveHashIn.trim(); if (/^0x[0-9a-fA-F]{64}$/.test(h)) void finishRevive({ ...pendingRevive, txHash: h }); else setReviveHashIn(''); }} disabled={busyId === selected.id} className="border border-[#983b21] bg-[#e65b2f] px-3 text-[11px] font-black uppercase text-white disabled:opacity-50">Finish</button>
+                        </div>
+                      </div>
+                    )}
                     <button onClick={() => void reviveFax(selected)} disabled={busyId === selected.id} className="key-shadow w-full border border-[#983b21] bg-[#e65b2f] px-3 py-3 text-[12px] font-black uppercase text-white disabled:opacity-50">
-                      {busyId === selected.id ? 'Reviving…' : 'Revive · 0.002 ETH'}
+                      {busyId === selected.id ? 'Reviving…' : pendingRevive?.trayId === selected.id ? 'Finish revive' : 'Revive · 0.002 ETH'}
                     </button>
                   </div>
                 )}
