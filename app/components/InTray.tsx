@@ -1442,7 +1442,7 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                         <p className="mt-1 text-[11px] uppercase text-[#6e685a]">Resumes on V2 contract — {MINT_RESUME_AT}</p>
                       </div>
                     ) : (
-                      <button onClick={() => void act(selected, 'mint')} title={hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || busyId === selected.id || (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase))} className="key-shadow flex w-full items-center justify-center gap-2 border border-[#26417d] bg-[#3d6fd6] px-3 py-3 text-[12px] font-black uppercase text-white disabled:opacity-50">
+                      <button onClick={() => void act(selected, 'mint')} title={hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || busyId === selected.id || jamState(selected).jammed} className="key-shadow flex w-full items-center justify-center gap-2 border border-[#26417d] bg-[#3d6fd6] px-3 py-3 text-[12px] font-black uppercase text-white disabled:opacity-50">
                         {busyId === selected.id ? <Loader2 className="animate-spin" size={14} /> : <Coins size={14} />} Mint to Base
                       </button>
                     )}
@@ -1451,7 +1451,7 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
 
                 {activeTab === 'inbox' && (
                 <div className="mb-5 grid grid-cols-4 gap-2">
-                  <button onClick={() => { if (forwardFor === selected.id) { resetForward(); return; } resetReply(); setForwardFor(selected.id); }} disabled={busyId === selected.id || selected.forwarded || selected.encrypted || (!selected.savedGnosis && !selected.mintedBase && (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase)))} className={`key-shadow flex items-center justify-center gap-1 border px-2 py-3 text-[11px] font-bold uppercase disabled:cursor-not-allowed disabled:opacity-40 ${forwardFor === selected.id ? 'border-[#983b21] bg-[#e65b2f] text-white' : 'border-[#77705f] bg-[#d8d0bf]'}`}>
+                  <button onClick={() => { if (forwardFor === selected.id) { resetForward(); return; } resetReply(); setForwardFor(selected.id); }} disabled={busyId === selected.id || selected.forwarded || selected.encrypted || (!selected.savedGnosis && !selected.mintedBase && jamState(selected).jammed)} className={`key-shadow flex items-center justify-center gap-1 border px-2 py-3 text-[11px] font-bold uppercase disabled:cursor-not-allowed disabled:opacity-40 ${forwardFor === selected.id ? 'border-[#983b21] bg-[#e65b2f] text-white' : 'border-[#77705f] bg-[#d8d0bf]'}`}>
                     <Send size={12} /> Forward
                   </button>
                   <button
@@ -1466,7 +1466,7 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                   >
                     <Send size={12} className="-scale-x-100" /> Reply
                   </button>
-                  <button onClick={() => void act(selected, 'mint')} title={MINT_PAUSED ? `Minting resumes ${MINT_RESUME_AT}` : hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || MINT_PAUSED || busyId === selected.id || selected.encrypted || !selected.forwarded || !!selected.mintedBase || (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase))} className="key-shadow flex items-center justify-center gap-1 border border-[#3d6fd6] bg-[#d3ddf2] px-2 py-3 text-[11px] font-bold uppercase text-[#26417d] disabled:cursor-not-allowed disabled:opacity-40">
+                  <button onClick={() => void act(selected, 'mint')} title={MINT_PAUSED ? `Minting resumes ${MINT_RESUME_AT}` : hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || MINT_PAUSED || busyId === selected.id || selected.encrypted || !selected.forwarded || !!selected.mintedBase || jamState(selected).jammed} className="key-shadow flex items-center justify-center gap-1 border border-[#3d6fd6] bg-[#d3ddf2] px-2 py-3 text-[11px] font-bold uppercase text-[#26417d] disabled:cursor-not-allowed disabled:opacity-40">
                     <Coins size={12} /> {MINT_PAUSED ? 'Paused' : pendingFor('mint', selected.id) ? 'Finish mint' : 'Mint'}
                   </button>
                   <button onClick={() => void act(selected, 'save')} disabled={busyId === selected.id || !!selected.savedGnosis || !selected.forwarded} className="key-shadow flex items-center justify-center gap-1 border border-[#c08a2f] bg-[#f0e4cd] px-2 py-3 text-[11px] font-bold uppercase text-[#7a5a15] disabled:cursor-not-allowed disabled:opacity-40">
@@ -1531,7 +1531,7 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                 )}
                 {activeTab === 'sent' && !selected.mintedBase && !selected.savedGnosis && !MINT_PAUSED && !selected.encrypted && (selected.sourceTrayId || selected.chainTrayId || selected.recipientForwarded || selected.forwarded) && (
                 <div className="mb-5 grid grid-cols-2 gap-2">
-                  <button onClick={() => void act(selected, 'mint')} title={hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || busyId === selected.id || (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase))} className="key-shadow flex items-center justify-center gap-1 border border-[#3d6fd6] bg-[#d3ddf2] px-2 py-3 text-[11px] font-bold uppercase text-[#26417d] disabled:cursor-not-allowed disabled:opacity-40">
+                  <button onClick={() => void act(selected, 'mint')} title={hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || busyId === selected.id || jamState(selected).jammed} className="key-shadow flex items-center justify-center gap-1 border border-[#3d6fd6] bg-[#d3ddf2] px-2 py-3 text-[11px] font-bold uppercase text-[#26417d] disabled:cursor-not-allowed disabled:opacity-40">
                     <Coins size={12} /> Mint to Base
                   </button>
                   <button onClick={() => void act(selected, 'save')} disabled={busyId === selected.id || !!selected.savedGnosis} className="key-shadow flex items-center justify-center gap-1 border border-[#c08a2f] bg-[#f0e4cd] px-2 py-3 text-[11px] font-bold uppercase text-[#7a5a15] disabled:cursor-not-allowed disabled:opacity-40">
@@ -1541,13 +1541,13 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
                 )}
                 {activeTab === 'saved' && !selected.mintedBase && !MINT_PAUSED && !selected.encrypted && selected.forwarded && (
                 <div className="mb-5 grid grid-cols-1 gap-2">
-                  <button onClick={() => void act(selected, 'mint')} title={hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || busyId === selected.id || (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase))} className="key-shadow flex items-center justify-center gap-1 border border-[#3d6fd6] bg-[#d3ddf2] px-2 py-3 text-[11px] font-bold uppercase text-[#26417d] disabled:cursor-not-allowed disabled:opacity-40">
+                  <button onClick={() => void act(selected, 'mint')} title={hopMintedOut ? `${hopTier} is minted out` : undefined} disabled={hopMintedOut || busyId === selected.id || jamState(selected).jammed} className="key-shadow flex items-center justify-center gap-1 border border-[#3d6fd6] bg-[#d3ddf2] px-2 py-3 text-[11px] font-bold uppercase text-[#26417d] disabled:cursor-not-allowed disabled:opacity-40">
                     <Coins size={12} /> Mint to Base
                   </button>
                 </div>
                 )}
 
-                {activeTab === 'inbox' && !selected.savedGnosis && !selected.mintedBase && !selected.forwarded && !selected.encrypted && (now - selected.createdAt) > (selected.chainTimerDuration || getChainTimerMs(selected.chainDepth || 1, !!selected.sourceMintedBase)) && (
+                {activeTab === 'inbox' && !selected.savedGnosis && !selected.mintedBase && !selected.forwarded && !selected.encrypted && jamState(selected).jammed && (
                   <button onClick={() => void deleteFax(selected)} disabled={busyId === selected.id} className="mb-5 w-full border border-[#a94228] bg-[#e2c9bc] py-2 text-[11px] font-bold uppercase text-[#a94228] hover:bg-[#c0392b] hover:text-white disabled:opacity-50">
                     {busyId === selected.id ? 'Deleting…' : 'Delete jammed fax'}
                   </button>
