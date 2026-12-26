@@ -163,6 +163,28 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       }),
     });
     const data = await res.json();
+    // The received doc can decay before its mint is recorded (8-day KV TTL,
+    // mint-record POST lost to a killed tab, or a long-delayed mint). The NFT
+    // is still real — persist the minted hop + record via the path that
+    // doesn't need the received doc.
+    if (res.status === 404) {
+      const mintedTrayId = fax.forwardedTrayId || id;
+      try {
+        await fetch(WORKER_URL, {
+          method: 'POST',
+          headers: workerHeaders(),
+          body: JSON.stringify({
+            action: 'ensureMintedDoc',
+            secret: WEBHOOK_SECRET,
+            trayId: mintedTrayId,
+            local,
+            tokenId: body.baseTokenId ?? verdict.mint.tokenId,
+            txHash: body.baseTx || null,
+          }),
+        });
+      } catch { /* best-effort */ }
+      return NextResponse.json({ status: 'ok', trayId: mintedTrayId, degraded: true }, { headers: NO_STORE });
+    }
     return NextResponse.json(data, { status: res.status, headers: NO_STORE });
   } catch {
     return NextResponse.json({ error: 'Mint failed' }, { status: 502, headers: NO_STORE });

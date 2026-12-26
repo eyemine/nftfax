@@ -82,13 +82,35 @@ async function onChainClaim(trayId: string, local: string, chainRoot?: string): 
       });
       const doc = await docRes.json().catch(() => ({})) as { sourceTrayId?: string };
       if (doc.sourceTrayId) {
-        await fetch(WORKER_URL, {
+        const markRes = await fetch(WORKER_URL, {
           method: 'POST',
           headers: workerHeaders(),
           body: JSON.stringify({
             action: 'markTrayMinted', secret: WEBHOOK_SECRET,
             trayId: doc.sourceTrayId, forwardedTrayId: trayId, local,
             baseTx: mint.txHash, baseTokenId: mint.tokenId, ipfsCid: null,
+          }),
+        });
+        // Received doc already decayed — persist hop + mint record anyway.
+        if (markRes.status === 404) {
+          await fetch(WORKER_URL, {
+            method: 'POST',
+            headers: workerHeaders(),
+            body: JSON.stringify({
+              action: 'ensureMintedDoc', secret: WEBHOOK_SECRET,
+              trayId, local, tokenId: mint.tokenId, txHash: mint.txHash,
+            }),
+          });
+        }
+      } else if (docRes.status === 404) {
+        // Hop doc itself decayed before its mint was ever recorded — still
+        // write the mint record so the leaderboard/badges stay truthful.
+        await fetch(WORKER_URL, {
+          method: 'POST',
+          headers: workerHeaders(),
+          body: JSON.stringify({
+            action: 'ensureMintedDoc', secret: WEBHOOK_SECRET,
+            trayId, local, tokenId: mint.tokenId, txHash: mint.txHash,
           }),
         });
       }

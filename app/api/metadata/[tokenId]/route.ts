@@ -24,6 +24,8 @@ const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a
 /// Primary source for mint lookups: a single indexed query instead of
 /// scanning the whole chain history on every marketplace metadata fetch.
 const ENVIO_GRAPHQL_URL = process.env.ENVIO_GRAPHQL_URL || '';
+const WORKER_URL = process.env.WORKER_URL || process.env.NEXT_PUBLIC_WORKER_URL || '';
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || '';
 /// Base's public RPC caps eth_getLogs at a 2,000-block range. This was
 /// previously set to 10,000, so EVERY chunk request failed with
 /// `-32614 eth_getLogs is limited to a 2,000 range`, the catch swallowed it,
@@ -280,7 +282,26 @@ async function findFaxMinted(tokenId: number): Promise<MintInfo | null> {
 
   // Only memoize a fully-resolved mint. A partial record (Transfer found but
   // no FaxMinted) may just mean a transient RPC miss, so leave it retryable.
-  if (resolved && resolved.trayId) mintInfoMemo.set(tokenId, resolved);
+  if (resolved && resolved.trayId) {
+    mintInfoMemo.set(tokenId, resolved);
+    // The mint-record POST can be lost (mobile wallet kills the tab after
+    // broadcast) or arrive after the tray doc's 8-day TTL — then the minted
+    // artwork silently rots out of KV. Nudge the worker to pin doc + mint
+    // record. Memoization above means this fires once per process per token.
+    if (WORKER_URL && WEBHOOK_SECRET) {
+      void fetch(WORKER_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ensureMintedDoc',
+          secret: WEBHOOK_SECRET,
+          trayId: resolved.trayId,
+          tokenId,
+        }),
+        cache: 'no-store',
+      }).catch(() => {});
+    }
+  }
   return resolved;
 }
 
