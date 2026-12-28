@@ -58,6 +58,12 @@ interface TrayDoc {
   dataBase64?: string;
   format?: string;
   chainDepth?: number;
+  from?: string;
+  to?: string;
+  sourceTrayId?: string | null;
+  rootTrayId?: string;
+  chainParticipants?: string[];
+  chainCollections?: string[];
 }
 
 const PREFIX_TO_COLLECTION_NAME: Record<string, string> = {
@@ -70,6 +76,23 @@ const PREFIX_TO_COLLECTION_NAME: Record<string, string> = {
 function collectionNameFromLocal(local: string): string {
   const prefix = local.split('.')[0]?.toLowerCase() ?? '';
   return PREFIX_TO_COLLECTION_NAME[prefix] ?? 'Unknown';
+}
+
+/// The fax's lineage, written into the token metadata so each NFT describes its
+/// own chain without depending on our database.
+function chainHistory(doc: TrayDoc) {
+  const handle = (v?: string) => v?.replace(/@fax$/, '') || null;
+  const communities = (doc.chainCollections ?? [])
+    .map((c) => (c === 'chonk' ? 'chonks' : c))
+    .filter((c, i, all) => all.indexOf(c) === i);
+  return {
+    from: handle(doc.from),
+    to: handle(doc.to),
+    parent: doc.sourceTrayId || null,
+    root: doc.rootTrayId || null,
+    participants: (doc.chainParticipants ?? []).map(handle),
+    communities,
+  };
 }
 
 /// Mirrors a fax's image + metadata to Arweave and records the resulting
@@ -227,6 +250,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     const nextTokenId = await getNextTokenId();
+    const chain = chainHistory(doc);
     const metadata = {
       name: nextTokenId ? `FAX CHAIN #${nextTokenId}` : 'FAX CHAIN',
       description: `NFTFax Collectible${nextTokenId ? ` #${nextTokenId}` : ''} — minted from ${local || 'a fax mailbox'} (fax ${id}). A chain-letter fax machine collectible on Base.`,
@@ -238,7 +262,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         { trait_type: 'Fax Tray ID', value: id },
         ...(local ? [{ trait_type: 'Minting Collection', value: collectionName }] : []),
         ...(local ? [{ trait_type: 'Minting Token ID', value: local }] : []),
+        ...(chain.communities.length ? [{ trait_type: 'Communities', value: chain.communities.length }] : []),
       ],
+      chain,
     };
 
     const metadataUri =

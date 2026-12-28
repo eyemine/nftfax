@@ -211,7 +211,7 @@ function FaxContent({ doc, embed = false, status = '', cc = '' }: { doc: TrayDoc
                 </p>
               ) : (
                 <p className="pt-2 text-[11px] uppercase tracking-wider text-[#6e685a]">
-                  Public faxes are thermal paper. This link decays after 72 hours unless saved.
+                  Public faxes are thermal paper. The line jams when its timer runs out; the fax itself is kept.
                 </p>
               )}
             </div>
