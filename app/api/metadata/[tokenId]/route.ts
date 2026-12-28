@@ -291,7 +291,7 @@ async function findFaxMinted(tokenId: number): Promise<MintInfo | null> {
     if (WORKER_URL && WEBHOOK_SECRET) {
       void fetch(WORKER_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Worker-Secret': process.env.WORKER_SECRET || WEBHOOK_SECRET },
         body: JSON.stringify({
           action: 'ensureMintedDoc',
           secret: WEBHOOK_SECRET,
