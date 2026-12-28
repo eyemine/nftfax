@@ -669,25 +669,19 @@ export default function InTray({ local, wallet, domain = 'nftmail.box', rolofaxO
         // On the Sent tab, fax.id IS the forwarded hop (the sent fax itself).
         // On the Inbox/Saved tab, fax.forwardedTrayId is the forwarded hop.
         const mintTrayId = activeTab === 'sent' ? fax.id : (fax.forwardedTrayId || fax.id);
-        let tokenURI = fax.pinnedURI || undefined;
-        if (tokenURI) {
-          // Already pinned at forward time — still claim the tier slot, since
-          // the tier may have filled up since then.
-          setNotice('Checking tier supply…');
-          const reserved = await pinFaxMetadataFull(mintTrayId, cleanLocal, wallet, 'reserve').catch(() => null);
-          if (reserved?.mintedOut) throw new TierMintedOutError(reserved.mintedOut.tier, reserved.mintedOut.message);
-        } else {
-          // Capture the Arweave backup pointer too, so it can be recorded
-          // against the mint below — otherwise the ar:// txId is created and
-          // then discarded, leaving the backup unreachable.
-          setNotice('Pinning fax metadata to IPFS…');
-          stage(`pinning ${mintTrayId}`);
-          const pinned = await pinFaxMetadataFull(mintTrayId, cleanLocal, wallet).catch(() => null);
-          if (pinned?.mintedOut) throw new TierMintedOutError(pinned.mintedOut.tier, pinned.mintedOut.message);
-          tokenURI = pinned?.tokenURI || undefined;
-          arweaveUri = pinned?.arweaveURI || undefined;
-          stage(`pinned tokenURI=${tokenURI ?? 'none'}`);
-        }
+        // Always pin afresh at mint time: the token number and the chain's
+        // Exquisite Corpse number are only settled now. The pin made at forward
+        // time is the fallback.
+        // Capture the Arweave backup pointer too, so it can be recorded
+        // against the mint below — otherwise the ar:// txId is created and
+        // then discarded, leaving the backup unreachable.
+        setNotice('Pinning fax metadata to IPFS…');
+        stage(`pinning ${mintTrayId}`);
+        const pinned = await pinFaxMetadataFull(mintTrayId, cleanLocal, wallet).catch(() => null);
+        if (pinned?.mintedOut) throw new TierMintedOutError(pinned.mintedOut.tier, pinned.mintedOut.message);
+        const tokenURI = pinned?.tokenURI || fax.pinnedURI || undefined;
+        arweaveUri = pinned?.arweaveURI || undefined;
+        stage(`pinned tokenURI=${tokenURI ?? 'none'}`);
         // The mint always identifies the token via the CALLER's own mailbox
         // identity (cleanLocal) — the fax being minted is always one the caller
         // received and forwarded. On the Sent tab, fax.to is the downstream

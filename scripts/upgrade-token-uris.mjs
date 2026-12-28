@@ -1,4 +1,5 @@
-// Points FAX CHAIN tokens at metadata that adds `Communities` and `chain`.
+// Points FAX CHAIN tokens at metadata that adds `Communities`, `Exquisite
+// Corpse` and `chain`.
 // Only the contract owner can send; nothing else about a token changes.
 //
 //   node scripts/upgrade-token-uris.mjs 69          preview one (no key needed)
@@ -42,11 +43,14 @@ async function fetchMetadata(uri) {
 
 /// Returns what the new file adds, or throws if it changes anything that exists.
 function additions(before, after) {
-  const { attributes: oldTraits = [], ...oldRest } = before;
+  const { attributes: oldTraits = [], chain: oldChain, ...oldRest } = before;
   const { attributes: newTraits = [], chain, ...newRest } = after;
   const unchanged = isDeepStrictEqual(oldRest, newRest) && isDeepStrictEqual(oldTraits, newTraits.slice(0, oldTraits.length));
   const added = newTraits.slice(oldTraits.length);
-  if (!unchanged || added.some((t) => t.trait_type !== 'Communities')) throw new Error('new metadata changes existing fields');
+  const allowed = ['Communities', 'Exquisite Corpse'];
+  if (!unchanged || (oldChain && !isDeepStrictEqual(oldChain, chain)) || added.some((t) => !allowed.includes(t.trait_type))) {
+    throw new Error('new metadata changes existing fields');
+  }
   return { traits: added.map((t) => `${t.trait_type}: ${t.value}`).join(', '), chain };
 }
 

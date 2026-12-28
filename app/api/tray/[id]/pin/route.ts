@@ -95,6 +95,26 @@ function chainHistory(doc: TrayDoc) {
   };
 }
 
+/// The number of this fax's chain ("exquisite corpse"), zero-padded so it lists
+/// in order. A number is only assigned when a chain is actually being minted.
+async function exquisiteCorpse(root: string, assign: boolean): Promise<string | null> {
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.WORKER_SECRET) headers['X-Worker-Secret'] = process.env.WORKER_SECRET;
+    const res = await fetch(process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action: 'getCorpseNumber', secret: process.env.NFTMAIL_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET, root, assign }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    });
+    const { number } = await res.json() as { number?: number | null };
+    return number ? String(number).padStart(4, '0') : null;
+  } catch {
+    return null;
+  }
+}
+
 /// Mirrors a fax's image + metadata to Arweave and records the resulting
 /// `ar://` pointers on the worker, keyed by tray id.
 ///
@@ -251,6 +271,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const nextTokenId = await getNextTokenId();
     const chain = chainHistory(doc);
+    const corpse = await exquisiteCorpse(doc.rootTrayId || id, mode === 'mint');
     const metadata = {
       name: nextTokenId ? `FAX CHAIN #${nextTokenId}` : 'FAX CHAIN',
       description: `NFTFax Collectible${nextTokenId ? ` #${nextTokenId}` : ''} — minted from ${local || 'a fax mailbox'} (fax ${id}). A chain-letter fax machine collectible on Base.`,
@@ -263,6 +284,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         ...(local ? [{ trait_type: 'Minting Collection', value: collectionName }] : []),
         ...(local ? [{ trait_type: 'Minting Token ID', value: local }] : []),
         ...(chain.communities.length ? [{ trait_type: 'Communities', value: chain.communities.length }] : []),
+        ...(corpse ? [{ trait_type: 'Exquisite Corpse', value: corpse }] : []),
       ],
       chain,
     };
