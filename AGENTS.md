@@ -23,7 +23,7 @@
   `docker buildx build --platform linux/amd64 -t ghcr.io/eyemine/nftfax:latest --push .`
   (needs `docker login ghcr.io` with a token that has `write:packages`).
 - The app is exposed on host port `3002` (container `3000`).
-- The Cloudflare worker is the only worker component; the Next.js app runs on Hetzner.
+- The worker is the Bun service on the same Hetzner box (`https://worker.nftmail.box`), not Cloudflare.
 
 ## Repo-specific reminders
 
