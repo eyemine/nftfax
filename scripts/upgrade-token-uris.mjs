@@ -20,7 +20,7 @@ const abi = parseAbi([
 ]);
 const transport = http('https://base-rpc.publicnode.com', { retryCount: 5, retryDelay: 1000 });
 const client = createPublicClient({ chain: base, transport });
-const GATEWAYS = ['https://gateway.pinata.cloud/ipfs/', 'https://ipfs.io/ipfs/', 'https://dweb.link/ipfs/', 'https://w3s.link/ipfs/'];
+const GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/', 'https://ipfs.io/ipfs/', 'https://dweb.link/ipfs/', 'https://w3s.link/ipfs/'];
 
 const [which, flag] = process.argv.slice(2);
 const send = flag === '--send';
