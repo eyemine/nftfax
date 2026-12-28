@@ -3,7 +3,8 @@
 //
 //   node --env-file=.env.local scripts/fill-arweave-mirrors.mjs <dir>
 //
-// <dir> holds <tokenId>.img, <tokenId>.json and todo.json ([{tokenId, trayId}]).
+// <dir> holds <tokenId>.json, todo.json ([{tokenId, trayId, arweaveImageUri?}])
+// and <tokenId>.img for entries whose artwork is not on Arweave yet.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Uploader } from '@irys/upload';
 import { BaseEth } from '@irys/upload-ethereum';
@@ -18,7 +19,7 @@ const done = existsSync(`${dir}/done.json`) ? JSON.parse(readFileSync(`${dir}/do
 const key = process.env.IRYS_PRIVATE_KEY;
 const irys = await Uploader(BaseEth).withWallet(key);
 
-const images = todo.filter((t) => !done[t.tokenId]).map((t) => readFileSync(`${dir}/${t.tokenId}.img`));
+const images = todo.filter((t) => !done[t.tokenId] && !t.arweaveImageUri).map((t) => readFileSync(`${dir}/${t.tokenId}.img`));
 const price = BigInt((await irys.getPrice(images.reduce((sum, b) => sum + b.length, 0))).toString());
 const balance = BigInt((await irys.getBalance()).toString());
 console.log(`${images.length} to upload, price ${formatEther(price)} ETH, Irys balance ${formatEther(balance)} ETH`);
@@ -48,10 +49,13 @@ async function upload(data, contentType, asset, trayId) {
   return `ar://${id}`;
 }
 
-for (const { tokenId, trayId } of todo) {
+for (const { tokenId, trayId, arweaveImageUri: existing } of todo) {
   if (done[tokenId]) continue;
-  const image = readFileSync(`${dir}/${tokenId}.img`);
-  const arweaveImageUri = await upload(image, image[0] === 0x89 ? 'image/png' : 'image/jpeg', 'image', trayId);
+  let arweaveImageUri = existing;
+  if (!arweaveImageUri) {
+    const image = readFileSync(`${dir}/${tokenId}.img`);
+    arweaveImageUri = await upload(image, image[0] === 0x89 ? 'image/png' : 'image/jpeg', 'image', trayId);
+  }
   const metadata = { ...JSON.parse(readFileSync(`${dir}/${tokenId}.json`, 'utf8')), image: arweaveImageUri };
   const arweaveUri = await upload(JSON.stringify(metadata), 'application/json', 'metadata', trayId);
   const res = await fetch(process.env.NEXT_PUBLIC_WORKER_URL || 'https://worker.nftmail.box', {
